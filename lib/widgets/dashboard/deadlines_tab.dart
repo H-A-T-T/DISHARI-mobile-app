@@ -2,11 +2,14 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:provider/provider.dart';
 import '../../config/constants.dart';
+import '../../models/deadline.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/dashboard_provider.dart';
 import '../../providers/language_provider.dart';
 import '../../screens/service_detail_screen.dart';
+import '../../services/deadline_service.dart';
 import '../../services/url_service.dart';
+import '../../utils/deadline_utils.dart';
 
 class DeadlinesTab extends StatefulWidget {
   const DeadlinesTab({super.key});
@@ -17,9 +20,81 @@ class DeadlinesTab extends StatefulWidget {
 
 class _DeadlinesTabState extends State<DeadlinesTab> {
   String _selectedCategory = 'all';
+  bool _hideExpired = false;
+  final Map<String, bool> _reminderStates = {};
+
+  @override
+  void initState() {
+    super.initState();
+    _loadAllReminderStates();
+  }
+
+  Future<void> _loadAllReminderStates() async {
+    final dashboard = context.read<DashboardProvider>();
+    for (final item in dashboard.deadlines) {
+      final enabled = await DeadlineService.instance.isReminderEnabled(item.id);
+      if (mounted) {
+        setState(() {
+          _reminderStates[item.id] = enabled;
+        });
+      }
+    }
+  }
 
   Future<void> _openLink(String? url) async {
     await UrlService.openUrl(url);
+  }
+
+  Future<void> _handleAddToCalendar(CitizenDeadline item, bool isBn) async {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          isBn
+              ? 'ক্যালেন্ডার ইনভাইট প্রস্তুত করা হচ্ছে...'
+              : 'Preparing calendar invite...',
+          style: GoogleFonts.notoSansBengali(),
+        ),
+        duration: const Duration(seconds: 1),
+      ),
+    );
+
+    final success = await DeadlineService.instance.shareCalendarInvite(item, isBn: isBn);
+    if (!success && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            isBn
+                ? 'ক্যালেন্ডার শেয়ার করা সম্ভব হয়নি'
+                : 'Failed to share calendar invite',
+            style: GoogleFonts.notoSansBengali(),
+          ),
+          backgroundColor: AppColors.primaryRed,
+        ),
+      );
+    }
+  }
+
+  Future<void> _handleToggleReminder(CitizenDeadline item, bool isBn) async {
+    final newState = await DeadlineService.instance.toggleReminder(item, isBn: isBn);
+    if (mounted) {
+      setState(() {
+        _reminderStates[item.id] = newState;
+      });
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            newState
+                ? (isBn
+                    ? 'ডেডলাইনের ৩ দিন আগে স্থানীয় সতর্কবার্তা চালু হয়েছে'
+                    : 'Local reminder set 3 days before deadline')
+                : (isBn ? 'রিমাইন্ডার বন্ধ করা হয়েছে' : 'Reminder turned off'),
+            style: GoogleFonts.notoSansBengali(),
+          ),
+          backgroundColor: newState ? AppColors.primaryGreen : AppColors.textSecondary,
+        ),
+      );
+    }
   }
 
   @override
@@ -30,10 +105,16 @@ class _DeadlinesTabState extends State<DeadlinesTab> {
     final isBn = langProvider.isBn;
 
     final allDeadlines = dashboard.deadlines;
-    final filteredDeadlines = allDeadlines.where((d) {
+    final categoryFiltered = allDeadlines.where((d) {
       if (_selectedCategory == 'all') return true;
       return d.category == _selectedCategory;
     }).toList();
+
+    // Sort: upcoming first (soonest), expired last. Apply hideExpired toggle.
+    final sortedDeadlines = DeadlineUtils.sortDeadlines(
+      categoryFiltered,
+      hideExpired: _hideExpired,
+    );
 
     final categories = [
       {'id': 'all', 'labelBn': 'সব ডেডলাইন', 'labelEn': 'All Deadlines'},
@@ -43,7 +124,10 @@ class _DeadlinesTabState extends State<DeadlinesTab> {
     ];
 
     return RefreshIndicator(
-      onRefresh: () => dashboard.loadDashboardData(auth.user?.id, isDemo: auth.user?.id == 1),
+      onRefresh: () async {
+        await dashboard.loadDashboardData(auth.user?.id, isDemo: auth.user?.id == 1);
+        await _loadAllReminderStates();
+      },
       color: AppColors.primaryGreen,
       child: SingleChildScrollView(
         physics: const AlwaysScrollableScrollPhysics(),
@@ -103,7 +187,7 @@ class _DeadlinesTabState extends State<DeadlinesTab> {
                   ),
                   const SizedBox(height: 14),
 
-                  // Filter Chips
+                  // Filter Chips & Toggle
                   SingleChildScrollView(
                     scrollDirection: Axis.horizontal,
                     child: Row(
@@ -137,6 +221,44 @@ class _DeadlinesTabState extends State<DeadlinesTab> {
                           ),
                         );
                       }).toList(),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+
+                  // Hide Expired Deadlines Switch
+                  InkWell(
+                    onTap: () {
+                      setState(() {
+                        _hideExpired = !_hideExpired;
+                      });
+                    },
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        SizedBox(
+                          height: 24,
+                          width: 38,
+                          child: Switch(
+                            value: _hideExpired,
+                            onChanged: (val) {
+                              setState(() {
+                                _hideExpired = val;
+                              });
+                            },
+                            activeThumbColor: AppColors.primaryGreen,
+                            materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          isBn ? 'মেয়াদোত্তীর্ণ ডেডলাইন লুকান' : 'Hide expired deadlines',
+                          style: GoogleFonts.notoSansBengali(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                            color: AppColors.textSecondary,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 ],
@@ -280,7 +402,7 @@ class _DeadlinesTabState extends State<DeadlinesTab> {
             const SizedBox(height: 16),
 
             // Deadlines List
-            if (filteredDeadlines.isEmpty) ...[
+            if (sortedDeadlines.isEmpty) ...[
               Container(
                 width: double.infinity,
                 padding: const EdgeInsets.all(28),
@@ -295,18 +417,48 @@ class _DeadlinesTabState extends State<DeadlinesTab> {
                 ),
               ),
             ] else ...[
-              ...filteredDeadlines.map((item) {
-                final isUrgent = item.urgency == 'high';
+              ...sortedDeadlines.map((item) {
+                final daysLeft = DeadlineUtils.getDaysLeft(item.deadline);
+                final isExpired = daysLeft < 0;
+                final isDueToday = daysLeft == 0;
+                final isUrgent = item.urgency == 'high' || isDueToday || (daysLeft > 0 && daysLeft <= 3);
+                final badgeText = DeadlineUtils.getDaysLeftBadge(daysLeft, isBn: isBn);
+                final isReminderOn = _reminderStates[item.id] ?? false;
+
+                // Color configuration
+                final Color topBorderColor = isExpired
+                    ? Colors.grey.shade400
+                    : (isUrgent ? AppColors.primaryRed : AppColors.primaryGreen);
+
+                final Color cardBgColor = isExpired
+                    ? const Color(0xFFF9FAFB)
+                    : AppColors.bgSurface;
+
+                final Color badgeBgColor = isExpired
+                    ? const Color(0xFFF3F4F6)
+                    : (isUrgent ? AppColors.lightRed50 : AppColors.lightGreen50);
+
+                final Color badgeTextColor = isExpired
+                    ? const Color(0xFF6B7280)
+                    : (isUrgent ? AppColors.primaryRed : AppColors.primaryGreen);
+
+                final Color titleColor = isExpired
+                    ? const Color(0xFF6B7280)
+                    : AppColors.textPrimary;
+
+                final Color descColor = isExpired
+                    ? const Color(0xFF9CA3AF)
+                    : AppColors.textSecondary;
 
                 return Container(
                   margin: const EdgeInsets.only(bottom: 12),
                   padding: const EdgeInsets.all(14),
                   decoration: BoxDecoration(
-                    color: AppColors.bgSurface,
+                    color: cardBgColor,
                     border: Border(
                       top: BorderSide(
-                        color: isUrgent ? AppColors.primaryRed : AppColors.primaryGreen,
-                        width: 3,
+                        color: topBorderColor,
+                        width: isExpired ? 2 : 3,
                       ),
                       left: const BorderSide(color: AppColors.border),
                       right: const BorderSide(color: AppColors.border),
@@ -319,36 +471,41 @@ class _DeadlinesTabState extends State<DeadlinesTab> {
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
+                          // Days Left Badge
                           Container(
                             padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                             decoration: BoxDecoration(
-                              color: isUrgent ? AppColors.lightRed50 : AppColors.lightGreen50,
+                              color: badgeBgColor,
                               border: Border.all(
-                                color: isUrgent ? Colors.red.shade200 : const Color(0xFFA7F3D0),
+                                color: isExpired
+                                    ? Colors.grey.shade300
+                                    : (isUrgent ? Colors.red.shade200 : const Color(0xFFA7F3D0)),
                               ),
                             ),
                             child: Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
                                 Icon(
-                                  isUrgent ? Icons.warning_amber : Icons.calendar_today,
+                                  isExpired
+                                      ? Icons.hourglass_disabled_outlined
+                                      : (isUrgent ? Icons.warning_amber : Icons.calendar_today),
                                   size: 11,
-                                  color: isUrgent ? AppColors.primaryRed : AppColors.primaryGreen,
+                                  color: badgeTextColor,
                                 ),
                                 const SizedBox(width: 4),
                                 Text(
-                                  isUrgent
-                                      ? (isBn ? 'জরুরি ডেডলাইন' : 'High Urgency')
-                                      : (isBn ? 'চলমান কার্যক্রম' : 'Ongoing Cycle'),
+                                  badgeText,
                                   style: GoogleFonts.notoSansBengali(
                                     fontSize: 10,
                                     fontWeight: FontWeight.w700,
-                                    color: isUrgent ? AppColors.primaryRed : AppColors.primaryGreen,
+                                    color: badgeTextColor,
                                   ),
                                 ),
                               ],
                             ),
                           ),
+
+                          // Calendar date
                           Row(
                             children: [
                               const Icon(Icons.access_time, size: 12, color: AppColors.textMuted),
@@ -358,7 +515,9 @@ class _DeadlinesTabState extends State<DeadlinesTab> {
                                 style: GoogleFonts.plusJakartaSans(
                                   fontSize: 11,
                                   fontWeight: FontWeight.w700,
-                                  color: isUrgent ? AppColors.primaryRed : AppColors.textPrimary,
+                                  color: isExpired
+                                      ? const Color(0xFF9CA3AF)
+                                      : (isUrgent ? AppColors.primaryRed : AppColors.textPrimary),
                                 ),
                               ),
                             ],
@@ -372,7 +531,7 @@ class _DeadlinesTabState extends State<DeadlinesTab> {
                         style: GoogleFonts.notoSansBengali(
                           fontSize: 15,
                           fontWeight: FontWeight.w800,
-                          color: AppColors.textPrimary,
+                          color: titleColor,
                         ),
                       ),
                       const SizedBox(height: 4),
@@ -380,15 +539,18 @@ class _DeadlinesTabState extends State<DeadlinesTab> {
                         isBn ? item.descriptionBn : item.descriptionEn,
                         style: GoogleFonts.notoSansBengali(
                           fontSize: 11,
-                          color: AppColors.textSecondary,
+                          color: descColor,
                           height: 1.4,
                         ),
                       ),
                       const SizedBox(height: 12),
 
-                      Row(
+                      // Action Buttons Row
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
                         children: [
-                          if (item.officialLink != null && item.officialLink!.isNotEmpty) ...[
+                          if (item.officialLink != null && item.officialLink!.isNotEmpty)
                             OutlinedButton.icon(
                               onPressed: () => _openLink(item.officialLink),
                               icon: const Icon(Icons.open_in_new, size: 12),
@@ -402,8 +564,6 @@ class _DeadlinesTabState extends State<DeadlinesTab> {
                                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                               ),
                             ),
-                            const SizedBox(width: 8),
-                          ],
                           ElevatedButton(
                             onPressed: () {
                               final slug = item.category == 'tax'
@@ -419,7 +579,7 @@ class _DeadlinesTabState extends State<DeadlinesTab> {
                               );
                             },
                             style: ElevatedButton.styleFrom(
-                              backgroundColor: AppColors.primaryGreen,
+                              backgroundColor: isExpired ? Colors.grey.shade600 : AppColors.primaryGreen,
                               foregroundColor: Colors.white,
                               shape: const RoundedRectangleBorder(),
                               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
@@ -427,6 +587,46 @@ class _DeadlinesTabState extends State<DeadlinesTab> {
                             child: Text(
                               isBn ? 'সেবা বিস্তারিত' : 'View Service',
                               style: GoogleFonts.notoSansBengali(fontSize: 11, fontWeight: FontWeight.w700),
+                            ),
+                          ),
+                          // Add to Calendar Button
+                          OutlinedButton.icon(
+                            onPressed: () => _handleAddToCalendar(item, isBn),
+                            icon: const Icon(Icons.calendar_month_outlined, size: 12),
+                            label: Text(
+                              isBn ? 'ক্যালেন্ডারে যোগ করুন' : 'Add to Calendar',
+                              style: GoogleFonts.notoSansBengali(fontSize: 11, fontWeight: FontWeight.w700),
+                            ),
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: AppColors.textPrimary,
+                              backgroundColor: Colors.white,
+                              shape: const RoundedRectangleBorder(),
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                            ),
+                          ),
+                          // Local 3-Day Reminder Button
+                          OutlinedButton.icon(
+                            onPressed: isExpired ? null : () => _handleToggleReminder(item, isBn),
+                            icon: Icon(
+                              isReminderOn ? Icons.notifications_active : Icons.notifications_none,
+                              size: 12,
+                              color: isReminderOn ? AppColors.primaryGreen : AppColors.textSecondary,
+                            ),
+                            label: Text(
+                              isReminderOn
+                                  ? (isBn ? 'রিমাইন্ডার সক্রিয়' : 'Reminder Active')
+                                  : (isBn ? '৩ দিন আগে রিমাইন্ডার' : '3-Day Reminder'),
+                              style: GoogleFonts.notoSansBengali(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                                color: isReminderOn ? AppColors.primaryGreen : AppColors.textSecondary,
+                              ),
+                            ),
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: isReminderOn ? AppColors.primaryGreen : AppColors.textPrimary,
+                              backgroundColor: isReminderOn ? AppColors.lightGreen50 : Colors.white,
+                              shape: const RoundedRectangleBorder(),
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                             ),
                           ),
                         ],

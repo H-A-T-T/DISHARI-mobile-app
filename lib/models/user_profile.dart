@@ -4,6 +4,9 @@ class UserProfile {
   final String phone;
   final String? email;
   final String citizenId;
+  final String? district;
+  final String? nid;
+  final String? occupation;
 
   UserProfile({
     this.id,
@@ -11,6 +14,9 @@ class UserProfile {
     required this.phone,
     this.email,
     required this.citizenId,
+    this.district,
+    this.nid,
+    this.occupation,
   });
 
   factory UserProfile.fromJson(Map<String, dynamic> json) {
@@ -20,6 +26,9 @@ class UserProfile {
       phone: json['phone'] ?? '',
       email: json['email'],
       citizenId: json['citizen_id'] ?? json['citizenId'] ?? 'BD-USER-782',
+      district: json['district']?.toString(),
+      nid: json['nid']?.toString() ?? json['id_number']?.toString() ?? json['nid_number']?.toString(),
+      occupation: json['occupation']?.toString(),
     );
   }
 
@@ -30,6 +39,9 @@ class UserProfile {
       'phone': phone,
       'email': email,
       'citizen_id': citizenId,
+      if (district != null) 'district': district,
+      if (nid != null) 'nid': nid,
+      if (occupation != null) 'occupation': occupation,
     };
   }
 
@@ -39,6 +51,9 @@ class UserProfile {
     String? phone,
     String? email,
     String? citizenId,
+    String? district,
+    String? nid,
+    String? occupation,
   }) {
     return UserProfile(
       id: id ?? this.id,
@@ -46,6 +61,9 @@ class UserProfile {
       phone: phone ?? this.phone,
       email: email ?? this.email,
       citizenId: citizenId ?? this.citizenId,
+      district: district ?? this.district,
+      nid: nid ?? this.nid,
+      occupation: occupation ?? this.occupation,
     );
   }
 }

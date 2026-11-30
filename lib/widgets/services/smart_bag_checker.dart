@@ -75,21 +75,31 @@ class _SmartBagCheckerState extends State<SmartBagChecker> {
     final docName = '${doc.nameEn} ${doc.nameBn}'.toLowerCase();
     return widget.userLockerDocTypes.any((t) {
       if (t.contains('nid') &&
-          (docName.contains('nid') || docName.contains('পরিচয়'))) return true;
+          (docName.contains('nid') || docName.contains('পরিচয়'))) {
+        return true;
+      }
       if (t.contains('birth') &&
-          (docName.contains('birth') || docName.contains('জন্ম'))) return true;
+          (docName.contains('birth') || docName.contains('জন্ম'))) {
+        return true;
+      }
       if (t.contains('photo') &&
-          (docName.contains('photo') || docName.contains('ছবি'))) return true;
+          (docName.contains('photo') || docName.contains('ছবি'))) {
+        return true;
+      }
       if (t.contains('tin') &&
           (docName.contains('tin') ||
               docName.contains('কর') ||
-              docName.contains('টিআইএন'))) return true;
+              docName.contains('টিআইএন'))) {
+        return true;
+      }
       if (t.contains('trade') &&
-          (docName.contains('trade') || docName.contains('লাইসেন্স')))
+          (docName.contains('trade') || docName.contains('লাইসেন্স'))) {
         return true;
+      }
       if (t.contains('citizenship') &&
-          (docName.contains('citizenship') || docName.contains('নাগরিকত্ব')))
+          (docName.contains('citizenship') || docName.contains('নাগরিকত্ব'))) {
         return true;
+      }
       return false;
     });
   }

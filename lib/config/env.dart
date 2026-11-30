@@ -1,5 +1,4 @@
 import 'package:flutter/foundation.dart';
-import 'package:flutter_dotenv/flutter_dotenv.dart';
 
 class EnvConfig {
   static String normalizeApiUrl(String url) {
@@ -24,103 +23,72 @@ class EnvConfig {
       return normalizeApiUrl(url);
     }
 
-    // 2. Check runtime .env file
-    try {
-      final envUrl = dotenv.env['API_BASE_URL']?.trim();
-      if (envUrl != null && envUrl.isNotEmpty) {
-        if (kIsWeb && envUrl.contains('10.0.2.2')) {
-          return normalizeApiUrl(envUrl.replaceAll('10.0.2.2', 'localhost'));
-        }
-        return normalizeApiUrl(envUrl);
+    // 2. Fallback based on runtime platform (strictly guarded by kDebugMode)
+    if (kDebugMode) {
+      if (kIsWeb) {
+        return 'http://localhost:5000/api';
       }
-    } catch (_) {}
-
-    // 3. Fallback based on runtime platform
-    if (kIsWeb) {
+      if (defaultTargetPlatform == TargetPlatform.android) {
+        return 'http://10.0.2.2:5000/api';
+      }
       return 'http://localhost:5000/api';
     }
-    if (defaultTargetPlatform == TargetPlatform.android) {
-      return 'http://10.0.2.2:5000/api';
-    }
-    return 'http://localhost:5000/api';
+
+    // In release mode without dart-define, return empty string so app runs offline gracefully
+    return '';
   }
 
   static String get appName {
     const dartDefineName = String.fromEnvironment('APP_NAME');
     if (dartDefineName.isNotEmpty) return dartDefineName;
-    try {
-      return dotenv.env['APP_NAME'] ?? 'দিশারী';
-    } catch (_) {
-      return 'দিশারী';
-    }
+    return 'দিশারী';
   }
 
-  /// Google Gemini API Key from --dart-define or .env
+  /// Google Gemini API Key from --dart-define=GEMINI_API_KEY=...
+  /// (Client-side key fallback. Note: for production, requests should proxy through backend.)
   static String get geminiApiKey {
     const dartDefineKey = String.fromEnvironment('GEMINI_API_KEY');
-    if (dartDefineKey.isNotEmpty) return dartDefineKey;
-    const dartDefineAiKey = String.fromEnvironment('AI_API_KEY');
-    if (dartDefineAiKey.isNotEmpty) return dartDefineAiKey;
-
-    try {
-      return dotenv.env['GEMINI_API_KEY']?.trim() ??
-          dotenv.env['AI_API_KEY']?.trim() ??
-          '';
-    } catch (_) {
-      return '';
-    }
+    return dartDefineKey.trim();
   }
 
-  /// OpenAI API Key from --dart-define or .env
-  static String get openaiApiKey {
-    const dartDefineKey = String.fromEnvironment('OPENAI_API_KEY');
-    if (dartDefineKey.isNotEmpty) return dartDefineKey;
-    try {
-      return dotenv.env['OPENAI_API_KEY']?.trim() ?? '';
-    } catch (_) {
-      return '';
+  /// Configurable Gemini models list from --dart-define=GEMINI_MODELS=model1,model2
+  /// Defaults to latest recommended official Gemini models.
+  static List<String> get geminiModels {
+    const dartDefineModels = String.fromEnvironment('GEMINI_MODELS');
+    if (dartDefineModels.trim().isNotEmpty) {
+      return dartDefineModels
+          .split(',')
+          .map((m) => m.trim())
+          .where((m) => m.isNotEmpty)
+          .toList();
     }
+    return const [
+      'gemini-2.5-flash',
+      'gemini-2.0-flash',
+      'gemini-1.5-flash',
+    ];
   }
 
-  /// Custom Agent or Proxy API URL from --dart-define or .env
-  static String get aiApiUrl {
-    const dartDefineUrl = String.fromEnvironment('AI_API_URL');
-    if (dartDefineUrl.isNotEmpty) return dartDefineUrl;
-    try {
-      return dotenv.env['AI_API_URL']?.trim() ?? '';
-    } catch (_) {
-      return '';
-    }
-  }
-
-  /// n8n Webhook URL for image extraction
+  /// n8n Webhook URL for image extraction from --dart-define=N8N_WEBHOOK_URL=...
   static String get n8nWebhookUrl {
     const dartDefineUrl = String.fromEnvironment('N8N_WEBHOOK_URL');
     if (dartDefineUrl.isNotEmpty) return dartDefineUrl;
 
-    try {
-      final envUrl = dotenv.env['N8N_WEBHOOK_URL']?.trim();
-      if (envUrl != null && envUrl.isNotEmpty) {
-        if (kIsWeb && envUrl.contains('10.0.2.2')) {
-          return envUrl.replaceAll('10.0.2.2', 'localhost');
-        }
-        return envUrl;
+    if (kDebugMode) {
+      if (kIsWeb) {
+        return 'http://localhost:5678/webhook/extract-image';
       }
-    } catch (_) {}
-
-    if (kIsWeb) {
+      if (defaultTargetPlatform == TargetPlatform.android) {
+        return 'http://10.0.2.2:5678/webhook/extract-image';
+      }
       return 'http://localhost:5678/webhook/extract-image';
     }
-    if (defaultTargetPlatform == TargetPlatform.android) {
-      return 'http://10.0.2.2:5678/webhook/extract-image';
-    }
-    return 'http://localhost:5678/webhook/extract-image';
+
+    return '';
   }
 
-  /// Returns true if any AI API key or URL is configured
+  /// Returns true if Gemini direct API key is configured
   static bool get hasAiConfigured {
-    return geminiApiKey.isNotEmpty ||
-        openaiApiKey.isNotEmpty ||
-        aiApiUrl.isNotEmpty;
+    return geminiApiKey.isNotEmpty;
   }
 }

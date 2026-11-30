@@ -40,6 +40,80 @@ class OpportunityItem {
     this.applySlug,
     this.officialLink,
   });
+
+  /// Returns parsed [minAge, maxAge] as English integers.
+  List<int> get parsedAgeRange {
+    final normalized = _normalizeDigits(ageRange);
+    if (normalized.contains('-')) {
+      final parts = normalized.split('-');
+      final min = int.tryParse(parts[0].trim()) ?? 0;
+      final max = int.tryParse(parts[1].trim()) ?? 120;
+      return [min, max];
+    } else if (normalized.contains('+')) {
+      final min = int.tryParse(normalized.replaceAll('+', '').trim()) ?? 0;
+      return [min, 120];
+    }
+    return [0, 120];
+  }
+
+  static String _normalizeDigits(String input) {
+    const bnToEn = {
+      '০': '0', '১': '1', '২': '2', '৩': '3', '৪': '4',
+      '৫': '5', '৬': '6', '৭': '7', '৮': '8', '৯': '9',
+    };
+    var result = input;
+    bnToEn.forEach((bn, en) {
+      result = result.replaceAll(bn, en);
+    });
+    return result;
+  }
+
+  /// Checks if this opportunity matches the given age filter.
+  bool matchesAge(String ageFilter) {
+    if (ageFilter == 'all') return true;
+    final range = parsedAgeRange;
+    final itemMin = range[0];
+    final itemMax = range[1];
+
+    int filterMin = 0;
+    int filterMax = 120;
+
+    switch (ageFilter) {
+      case 'youth':
+      case '18-35':
+        filterMin = 18;
+        filterMax = 35;
+        break;
+      case 'student':
+      case '12-25':
+        filterMin = 12;
+        filterMax = 25;
+        break;
+      case 'senior':
+      case '50+':
+        filterMin = 50;
+        filterMax = 120;
+        break;
+      case 'under18':
+      case '<18':
+        filterMin = 0;
+        filterMax = 17;
+        break;
+      default:
+        return true;
+    }
+
+    // Overlap check
+    return !(filterMax < itemMin || filterMin > itemMax);
+  }
+
+  static const List<Map<String, String>> ageFilterOptions = [
+    {'id': 'all', 'labelBn': 'সকল বয়স', 'labelEn': 'All Ages'},
+    {'id': 'youth', 'labelBn': '১৮ - ৩৫ বছর (যুবক ও তরুণ)', 'labelEn': '18 - 35 Years (Youth)'},
+    {'id': 'student', 'labelBn': '১২ - ২৫ বছর (শিক্ষার্থী)', 'labelEn': '12 - 25 Years (Students)'},
+    {'id': 'senior', 'labelBn': '৫০+ বছর (বয়োজ্যেষ্ঠ)', 'labelEn': '50+ Years (Seniors)'},
+    {'id': 'under18', 'labelBn': '১৮ বছরের নিচে (কিশোর)', 'labelEn': 'Under 18'},
+  ];
 }
 
 const List<OpportunityItem> officialOpportunities = [

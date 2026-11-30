@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:provider/provider.dart';
@@ -160,34 +161,35 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     ),
                   ),
                 ),
-                const SizedBox(height: 14),
-                const Divider(color: AppColors.border),
-                const SizedBox(height: 14),
-
-                // 1-Click Demo Login
-                SizedBox(
-                  width: double.infinity,
-                  child: OutlinedButton.icon(
-                    onPressed: () async {
-                      await auth.loginAsDemoCitizen();
-                      await dashboard.seedDemoData();
-                    },
-                    icon: const Icon(Icons.person_pin_outlined, size: 16, color: AppColors.primaryGreen),
-                    label: Text(
-                      isBn ? 'ডেমো নাগরিক হিসেবে প্রবেশ করুন (১-ক্লিক)' : 'Enter as Demo Citizen (1-Click)',
-                      style: GoogleFonts.notoSansBengali(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w700,
-                        color: AppColors.primaryGreen,
+                // 1-Click Demo Login (hidden in release builds)
+                if (!kReleaseMode) ...[
+                  const SizedBox(height: 14),
+                  const Divider(color: AppColors.border),
+                  const SizedBox(height: 14),
+                  SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton.icon(
+                      onPressed: () async {
+                        await auth.loginAsDemoCitizen();
+                        await dashboard.seedDemoData();
+                      },
+                      icon: const Icon(Icons.person_pin_outlined, size: 16, color: AppColors.primaryGreen),
+                      label: Text(
+                        isBn ? 'ডেমো নাগরিক হিসেবে প্রবেশ করুন (১-ক্লিক)' : 'Enter as Demo Citizen (1-Click)',
+                        style: GoogleFonts.notoSansBengali(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.primaryGreen,
+                        ),
+                      ),
+                      style: OutlinedButton.styleFrom(
+                        side: const BorderSide(color: AppColors.primaryGreen),
+                        shape: const RoundedRectangleBorder(),
+                        padding: const EdgeInsets.symmetric(vertical: 10),
                       ),
                     ),
-                    style: OutlinedButton.styleFrom(
-                      side: const BorderSide(color: AppColors.primaryGreen),
-                      shape: const RoundedRectangleBorder(),
-                      padding: const EdgeInsets.symmetric(vertical: 10),
-                    ),
                   ),
-                ),
+                ],
               ],
             ),
           ),
@@ -250,6 +252,32 @@ class _DashboardScreenState extends State<DashboardScreen> {
       color: AppColors.bgPage,
       child: Column(
         children: [
+          // Offline Indicator Strip
+          if (dashboard.isOffline)
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+              color: const Color(0xFFFEF3C7),
+              child: Row(
+                children: [
+                  const Icon(Icons.wifi_off, size: 14, color: Color(0xFF92400E)),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      isBn
+                          ? 'অফলাইন মোড: সংরক্ষিত ও ক্যাশড তথ্য প্রদর্শিত হচ্ছে'
+                          : 'Offline mode: displaying saved & cached records',
+                      style: GoogleFonts.notoSansBengali(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: const Color(0xFF92400E),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+
           // Top Docket Header (1:1 with Web Header)
           Container(
             color: AppColors.bgSurface,

@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:math';
+import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import '../config/env.dart';
 import '../models/service.dart';
@@ -7,52 +8,81 @@ import '../models/document.dart';
 import '../models/application.dart';
 import '../models/deadline.dart';
 import '../models/user_profile.dart';
+import '../models/exam_result.dart';
 import 'storage_service.dart';
 import 'seed_data.dart';
 
 class ApiService {
   static String get baseUrl => EnvConfig.apiBaseUrl;
 
+  static bool isOffline = false;
+
   static const Map<String, String> defaultHeaders = {
     'Content-Type': 'application/json',
     'Accept': 'application/json',
   };
 
+  /// Warms up backend server (GET /api/health) to mitigate cold-start latency.
+  static Future<bool> warmUp() async {
+    try {
+      final response = await http
+          .get(Uri.parse('$baseUrl/health'), headers: defaultHeaders)
+          .timeout(const Duration(seconds: 10));
+      if (response.statusCode == 200) {
+        isOffline = false;
+        return true;
+      }
+    } catch (e) {
+      isOffline = true;
+      debugPrint('ApiService.warmUp notice: $e');
+      return false;
+    }
+    return false;
+  }
+
   // ─── SERVICES ─────────────────────────────────────────────────────────────
 
-  static Future<List<Service>> fetchAllServices({String? category, String? query}) async {
-    try {
-      final uri = Uri.parse('$baseUrl/services').replace(queryParameters: {
-        if (category != null && category != 'all') 'category': category,
-        if (query != null && query.trim().isNotEmpty) 'q': query.trim(),
-      });
-
-      final response = await http.get(uri, headers: defaultHeaders).timeout(const Duration(seconds: 2));
-
-      if (response.statusCode == 200) {
-        final List jsonList = jsonDecode(response.body);
-        final services = jsonList.map((item) => Service.fromJson(Map<String, dynamic>.from(item))).toList();
-        if (services.isNotEmpty) {
-          return services;
-        }
-      }
-    } catch (_) {
-      // Fallback below
-    }
-
-    // Offline / Local seed filter fallback
+  static Future<List<Service>> fetchAllServices(
+      {String? category, String? query}) async {
+    // Offline / Local seed fallback ready immediately
     var list = SeedData.officialServices;
     if (category != null && category != 'all') {
       list = list.where((s) => s.category == category).toList();
     }
     if (query != null && query.trim().isNotEmpty) {
       final q = query.trim().toLowerCase();
-      list = list.where((s) =>
-        s.nameBn.toLowerCase().contains(q) ||
-        s.nameEn.toLowerCase().contains(q) ||
-        s.slug.toLowerCase().contains(q)
-      ).toList();
+      list = list
+          .where((s) =>
+              s.nameBn.toLowerCase().contains(q) ||
+              s.nameEn.toLowerCase().contains(q) ||
+              s.slug.toLowerCase().contains(q))
+          .toList();
     }
+
+    try {
+      final uri = Uri.parse('$baseUrl/services').replace(queryParameters: {
+        if (category != null && category != 'all') 'category': category,
+        if (query != null && query.trim().isNotEmpty) 'q': query.trim(),
+      });
+
+      final response = await http
+          .get(uri, headers: defaultHeaders)
+          .timeout(const Duration(seconds: 10));
+
+      if (response.statusCode == 200) {
+        final List jsonList = jsonDecode(response.body);
+        final services = jsonList
+            .map((item) => Service.fromJson(Map<String, dynamic>.from(item)))
+            .toList();
+        if (services.isNotEmpty) {
+          isOffline = false;
+          return services;
+        }
+      }
+    } catch (_) {
+      isOffline = true;
+    }
+
     return list;
   }
 
@@ -79,7 +109,8 @@ class ApiService {
 
   // ─── AUTHENTICATION ───────────────────────────────────────────────────────
 
-  static Future<({bool success, UserProfile? user, String? error})> registerUser({
+  static Future<({bool success, UserProfile? user, String? error})>
+      registerUser({
     required String fullName,
     required String phone,
     String? email,
@@ -105,13 +136,18 @@ class ApiService {
         await StorageService.saveUser(user);
         return (success: true, user: user, error: null);
       } else {
-        return (success: false, user: null, error: json['error']?.toString() ?? 'নিবন্ধন ব্যর্থ হয়েছে');
+        return (
+          success: false,
+          user: null,
+          error: json['error']?.toString() ?? 'নিবন্ধন ব্যর্থ হয়েছে'
+        );
       }
     } catch (e) {
       return (
         success: false,
         user: null,
-        error: 'সার্ভারের সাথে সংযোগ স্থাপন করা যায়নি ($e)। অনুগ্রহ করে ইন্টারনেট সংযোগ পরীক্ষা করুন।'
+        error:
+            'সার্ভারের সাথে সংযোগ স্থাপন করা যায়নি ($e)। অনুগ্রহ করে ইন্টারনেট সংযোগ পরীক্ষা করুন।'
       );
     }
   }
@@ -138,13 +174,18 @@ class ApiService {
         await StorageService.saveUser(user);
         return (success: true, user: user, error: null);
       } else {
-        return (success: false, user: null, error: json['error']?.toString() ?? 'লগইন ব্যর্থ হয়েছে');
+        return (
+          success: false,
+          user: null,
+          error: json['error']?.toString() ?? 'লগইন ব্যর্থ হয়েছে'
+        );
       }
     } catch (e) {
       return (
         success: false,
         user: null,
-        error: 'সার্ভারের সাথে সংযোগ স্থাপন করা যায়নি ($e)। অনুগ্রহ করে ইন্টারনেট সংযোগ পরীক্ষা করুন।'
+        error:
+            'সার্ভারের সাথে সংযোগ স্থাপন করা যায়নি ($e)। অনুগ্রহ করে ইন্টারনেট সংযোগ পরীক্ষা করুন।'
       );
     }
   }
@@ -157,11 +198,16 @@ class ApiService {
         if (userId != null) 'userId': userId.toString(),
       });
 
-      final response = await http.get(uri, headers: defaultHeaders).timeout(const Duration(seconds: 12));
+      final response = await http
+          .get(uri, headers: defaultHeaders)
+          .timeout(const Duration(seconds: 12));
 
       if (response.statusCode == 200) {
         final List jsonList = jsonDecode(response.body);
-        final docs = jsonList.map((item) => CitizenDocument.fromJson(Map<String, dynamic>.from(item))).toList();
+        final docs = jsonList
+            .map((item) =>
+                CitizenDocument.fromJson(Map<String, dynamic>.from(item)))
+            .toList();
         await StorageService.saveDocuments(docs);
         return docs;
       }
@@ -175,7 +221,8 @@ class ApiService {
     return [];
   }
 
-  static Future<({bool success, CitizenDocument? document, String? error})> uploadDocument({
+  static Future<({bool success, CitizenDocument? document, String? error})>
+      uploadDocument({
     int? userId,
     required String docType,
     required String fileName,
@@ -234,52 +281,72 @@ class ApiService {
   }
 
   /// AI OCR Document Scanning Endpoint (Mirrors web scanDocumentOCR and /api/documents/scan-ocr)
-  static Future<({bool success, Map<String, dynamic> document, String? source, String? error})> scanDocumentOCR({
+  /// Uses the single EnvConfig.apiBaseUrl, warms up the backend, allows a 60s timeout,
+  /// retries once on timeout, and notifies via onProgress.
+  static Future<
+      ({
+        bool success,
+        Map<String, dynamic> document,
+        String? source,
+        String? error
+      })> scanDocumentOCR({
     required String imageBase64,
     String? mimeType,
     String? docType,
     String? fileName,
+    void Function(String message)? onProgress,
   }) async {
-    // 1. Try backend API endpoint /api/documents/scan-ocr with host fallbacks (emulator / local / cloud)
-    final candidateEndpoints = <String>{
-      '$baseUrl/documents/scan-ocr',
-      if (baseUrl.contains('localhost'))
-        '${baseUrl.replaceAll('localhost', '10.0.2.2')}/documents/scan-ocr',
-      if (baseUrl.contains('10.0.2.2'))
-        '${baseUrl.replaceAll('10.0.2.2', 'localhost')}/documents/scan-ocr',
-      'http://10.0.2.2:5000/api/documents/scan-ocr',
-      'http://localhost:5000/api/documents/scan-ocr',
-      'https://dishari-website.onrender.com/api/documents/scan-ocr',
-    }.toList();
+    final endpoint = '$baseUrl/documents/scan-ocr';
 
-    for (final endpoint in candidateEndpoints) {
+    // Warm-up ping to trigger host spin-up if cold
+    onProgress?.call('সার্ভার প্রস্তুত হচ্ছে…');
+    await warmUp();
+
+    Future<http.Response> sendRequest() {
+      return http
+          .post(
+            Uri.parse(endpoint),
+            headers: defaultHeaders,
+            body: jsonEncode({
+              'imageBase64': imageBase64,
+              'mimeType': mimeType ?? 'image/jpeg',
+              'docType': docType,
+              'fileName': fileName ?? 'document.jpg',
+            }),
+          )
+          .timeout(const Duration(seconds: 60));
+    }
+
+    http.Response? response;
+    try {
+      onProgress?.call('নথি বিশ্লেষণ করা হচ্ছে…');
+      response = await sendRequest();
+    } catch (e) {
+      debugPrint(
+          'ApiService.scanDocumentOCR initial attempt timed out or failed: $e. Retrying once...');
+      onProgress?.call('সার্ভার প্রস্তুত হচ্ছে, পুনরায় চেষ্টা করা হচ্ছে…');
       try {
-        final response = await http
-            .post(
-              Uri.parse(endpoint),
-              headers: defaultHeaders,
-              body: jsonEncode({
-                'imageBase64': imageBase64,
-                'mimeType': mimeType ?? 'image/jpeg',
-                'docType': docType,
-                'fileName': fileName ?? 'document.jpg',
-              }),
-            )
-            .timeout(const Duration(seconds: 20));
+        response = await sendRequest();
+      } catch (retryErr) {
+        debugPrint('ApiService.scanDocumentOCR retry failed: $retryErr');
+      }
+    }
 
-        if (response.statusCode == 200 && response.body.isNotEmpty) {
-          final json = jsonDecode(response.body);
-          if (json is Map<String, dynamic> && json['document'] != null) {
-            return (
-              success: true,
-              document: Map<String, dynamic>.from(json['document']),
-              source: json['source']?.toString() ?? 'backend_ocr',
-              error: null,
-            );
-          }
+    if (response != null &&
+        response.statusCode == 200 &&
+        response.body.isNotEmpty) {
+      try {
+        final json = jsonDecode(response.body);
+        if (json is Map<String, dynamic> && json['document'] != null) {
+          return (
+            success: true,
+            document: Map<String, dynamic>.from(json['document']),
+            source: json['source']?.toString() ?? 'backend_ocr',
+            error: null,
+          );
         }
-      } catch (_) {
-        // Try next endpoint candidate
+      } catch (e) {
+        debugPrint('ApiService.scanDocumentOCR json parse error: $e');
       }
     }
 
@@ -288,7 +355,8 @@ class ApiService {
       'nid_front': 'গণপ্রজাতন্ত্রী বাংলাদেশ সরকার - জাতীয় পরিচয়পত্র',
       'nid_back': 'জাতীয় পরিচয়পত্র (পেছনের পাতা)',
       'passport': 'গণপ্রজাতন্ত্রী বাংলাদেশ - আন্তর্জাতিক পাসপোর্ট',
-      'birth_certificate': 'জন্ম ও মৃত্যু নিবন্ধন কার্যালয় - জন্ম নিবন্ধন সনদপত্র',
+      'birth_certificate':
+          'জন্ম ও মৃত্যু নিবন্ধন কার্যালয় - জন্ম নিবন্ধন সনদপত্র',
       'tin_certificate': 'জাতীয় রাজস্ব বোর্ড (NBR) - ই-টিআইএন সনদপত্র',
       'trade_license': 'সিটি কর্পোরーション / পৌরসভা - ই-ট্রেড লাইসেন্স',
       'educational_transcript': 'শিক্ষা বোর্ড - প্রবেশপত্র / সনদ',
@@ -302,10 +370,16 @@ class ApiService {
       'file_name': fileName ?? 'document.jpg',
       'scanned_at': DateTime.now().toIso8601String(),
       'status': 'তথ্য পর্যালোচনা ও নিশ্চিতকরণ প্রয়োজন',
-      'verified_source': 'Client Document Skeleton (Backend Server Unavailable)',
+      'verified_source':
+          'Client Document Skeleton (Backend Server Unavailable)',
     };
 
-    return (success: true, document: fallback, source: 'client_document_skeleton', error: null);
+    return (
+      success: true,
+      document: fallback,
+      source: 'client_document_skeleton',
+      error: null
+    );
   }
 
   static Future<bool> deleteDocument(int id) async {
@@ -332,31 +406,42 @@ class ApiService {
 
   // ─── CITIZEN APPLICATION DOCKETS ─────────────────────────────────────────
 
-  static Future<List<CitizenApplication>> fetchApplications({int? userId}) async {
+  static Future<List<CitizenApplication>> fetchApplications(
+      {int? userId}) async {
+    final local = await StorageService.getApplications();
+    final fallbackList = local.isNotEmpty
+        ? local
+        : (userId == 1 ? SeedData.demoApplications : <CitizenApplication>[]);
+
     try {
       final uri = Uri.parse('$baseUrl/applications').replace(queryParameters: {
         if (userId != null) 'userId': userId.toString(),
       });
 
-      final response = await http.get(uri, headers: defaultHeaders).timeout(const Duration(seconds: 2));
+      final response = await http
+          .get(uri, headers: defaultHeaders)
+          .timeout(const Duration(seconds: 10));
 
       if (response.statusCode == 200) {
         final List jsonList = jsonDecode(response.body);
-        final apps = jsonList.map((item) => CitizenApplication.fromJson(Map<String, dynamic>.from(item))).toList();
+        final apps = jsonList
+            .map((item) =>
+                CitizenApplication.fromJson(Map<String, dynamic>.from(item)))
+            .toList();
         await StorageService.saveApplications(apps);
+        isOffline = false;
         return apps;
       }
     } catch (_) {
-      // Fallback
+      isOffline = true;
     }
 
-    final local = await StorageService.getApplications();
-    if (local.isNotEmpty) return local;
-    if (userId == 1) return SeedData.demoApplications;
-    return [];
+    return fallbackList;
   }
 
-  static Future<({bool success, CitizenApplication? application, String? error})> createApplication({
+  static Future<
+          ({bool success, CitizenApplication? application, String? error})>
+      createApplication({
     int? userId,
     required String serviceSlug,
     required String serviceNameBn,
@@ -395,7 +480,8 @@ class ApiService {
     }
 
     // Local fallback matching web
-    final docketId = 'BD-APP-${DateTime.now().year}-${10000 + Random().nextInt(90000)}';
+    final docketId =
+        'BD-APP-${DateTime.now().year}-${10000 + Random().nextInt(90000)}';
     final fallbackApp = CitizenApplication(
       id: DateTime.now().millisecondsSinceEpoch,
       docketId: docketId,
@@ -428,7 +514,10 @@ class ApiService {
 
       if (response.statusCode == 200) {
         final List jsonList = jsonDecode(response.body);
-        return jsonList.map((item) => CitizenDeadline.fromJson(Map<String, dynamic>.from(item))).toList();
+        return jsonList
+            .map((item) =>
+                CitizenDeadline.fromJson(Map<String, dynamic>.from(item)))
+            .toList();
       }
     } catch (_) {
       // Fallback
@@ -439,8 +528,9 @@ class ApiService {
 
   // ─── JONOBONDHU BACKEND AI & LIVE RESULT ENDPOINTS ────────────────────────
 
-  /// Calls the official backend Jonobondhu AI engine (/api/chat/jonobondhu)
-  static Future<String?> chatJonobondhu({
+  /// Calls the official backend Jonobondhu AI engine (/api/chat/jonobondhu).
+  /// Returns a record of `reply` text and optional `navCard` payload.
+  static Future<({String reply, Map<String, dynamic>? navCard})?> chatJonobondhu({
     required String message,
     required bool isBn,
     List<({bool isUser, String text})>? history,
@@ -451,7 +541,10 @@ class ApiService {
         'lang': isBn ? 'bn' : 'en',
       };
       if (history != null && history.isNotEmpty) {
-        payload['history'] = history
+        // Send up to last 12 turns for context memory
+        final recentHistory =
+            history.length > 12 ? history.sublist(history.length - 12) : history;
+        payload['history'] = recentHistory
             .map((m) => {
                   'isUser': m.isUser,
                   'text': m.text,
@@ -469,18 +562,26 @@ class ApiService {
 
       if (response.statusCode == 200) {
         final json = jsonDecode(response.body);
-        if (json['reply'] != null) {
-          return json['reply'].toString().trim();
+        final reply = json['reply']?.toString().trim() ?? '';
+        final navCard = json['navCard'] != null
+            ? Map<String, dynamic>.from(json['navCard'])
+            : null;
+        if (reply.isNotEmpty || navCard != null) {
+          return (reply: reply, navCard: navCard);
         }
       }
     } catch (e) {
-      // Fallback handled by caller
+      debugPrint('ApiService.chatJonobondhu error: $e');
     }
     return null;
   }
 
+  // ─── EXAM RESULT APIs ──────────────────────────────────────────────────────
+
   /// Scans student admit card using backend OCR pipeline (/api/result/scan-admit-card)
-  static Future<Map<String, dynamic>?> scanAdmitCard({
+  static Future<
+          ({bool success, AdmitCardScanResult? scanResult, String? error})>
+      scanAdmitCard({
     required String imageBase64,
   }) async {
     try {
@@ -490,57 +591,156 @@ class ApiService {
             headers: defaultHeaders,
             body: jsonEncode({'imageBase64': imageBase64}),
           )
-          .timeout(const Duration(seconds: 25));
+          .timeout(const Duration(seconds: 30));
 
-      if (response.statusCode == 200) {
-        return jsonDecode(response.body);
+      final json = jsonDecode(response.body);
+      if (response.statusCode == 200 && json is Map<String, dynamic>) {
+        final parsed = AdmitCardScanResult.fromJson(json);
+        return (success: true, scanResult: parsed, error: null);
       }
-    } catch (_) {}
-    return null;
+      return (
+        success: false,
+        scanResult: null,
+        error: json is Map
+            ? json['error']?.toString() ??
+                'অ্যাডমিট কার্ড স্ক্যান ব্যর্থ হয়েছে'
+            : 'অ্যাডমিট কার্ড স্ক্যান ব্যর্থ হয়েছে'
+      );
+    } catch (e) {
+      return (
+        success: false,
+        scanResult: null,
+        error: 'শিক্ষা বোর্ড সার্ভারের সাথে সংযোগ করা যায়নি ($e)'
+      );
+    }
   }
 
   /// Initializes live Board session for exam results (/api/result/hsc/init)
-  static Future<Map<String, dynamic>?> fetchHscInit({
-    required Map<String, dynamic> params,
+  static Future<({bool success, CaptchaSession? session, String? error})>
+      fetchHscInit({
+    required AdmitCardFields fields,
   }) async {
     try {
       final response = await http
           .post(
             Uri.parse('$baseUrl/result/hsc/init'),
             headers: defaultHeaders,
-            body: jsonEncode(params),
+            body: jsonEncode(fields.toJson()),
           )
-          .timeout(const Duration(seconds: 15));
+          .timeout(const Duration(seconds: 30));
 
-      if (response.statusCode == 200) {
-        return jsonDecode(response.body);
+      final json = jsonDecode(response.body);
+      if (response.statusCode == 200 &&
+          json is Map<String, dynamic> &&
+          json['sessionId'] != null) {
+        final session = CaptchaSession.fromJson(json);
+        return (success: true, session: session, error: null);
       }
-    } catch (_) {}
-    return null;
+      return (
+        success: false,
+        session: null,
+        error: json is Map
+            ? json['error']?.toString() ?? 'ক্যাপচা সেশন শুরু করা যায়নি'
+            : 'ক্যাপচা সেশন শুরু করা যায়নি'
+      );
+    } catch (e) {
+      return (
+        success: false,
+        session: null,
+        error: 'শিক্ষা বোর্ড সার্ভারের সাথে সংযোগ বিচ্ছিন্ন ($e)'
+      );
+    }
   }
 
   /// Fetches final result using solved CAPTCHA (/api/result/hsc/fetch)
-  static Future<Map<String, dynamic>?> fetchHscResult({
+  static Future<({bool success, HscResult? result, String? error})>
+      fetchHscResult({
     required String sessionId,
     required String captchaAnswer,
+    AdmitCardFields? fields,
   }) async {
     try {
+      final body = <String, dynamic>{
+        'sessionId': sessionId,
+        'captchaAnswer': captchaAnswer,
+        if (fields?.roll != null) 'roll': fields!.roll,
+        if (fields?.registration != null) 'registration': fields!.registration,
+        if (fields?.board != null) 'board': fields!.board,
+        if (fields?.examYear != null) 'examYear': fields!.examYear,
+        if (fields?.examType != null) 'examType': fields!.examType,
+      };
+
       final response = await http
           .post(
             Uri.parse('$baseUrl/result/hsc/fetch'),
             headers: defaultHeaders,
+            body: jsonEncode(body),
+          )
+          .timeout(const Duration(seconds: 30));
+
+      final json = jsonDecode(response.body);
+      if (response.statusCode == 200 &&
+          json is Map<String, dynamic> &&
+          json['result'] != null) {
+        final res =
+            HscResult.fromJson(Map<String, dynamic>.from(json['result']));
+        return (success: true, result: res, error: null);
+      }
+      return (
+        success: false,
+        result: null,
+        error: json is Map
+            ? json['error']?.toString() ?? 'ফলাফল পাওয়া যায়নি'
+            : 'ফলাফল পাওয়া যায়নি'
+      );
+    } catch (e) {
+      return (
+        success: false,
+        result: null,
+        error: 'ফলাফল লোড করতে সমস্যা হয়েছে ($e)'
+      );
+    }
+  }
+
+  /// Parses copied result sheet text or HTML table (/api/result/parse-sheet)
+  static Future<({bool success, HscResult? result, String? error})>
+      parseResultSheet({
+    required String content,
+    AdmitCardFields? fields,
+  }) async {
+    try {
+      final response = await http
+          .post(
+            Uri.parse('$baseUrl/result/parse-sheet'),
+            headers: defaultHeaders,
             body: jsonEncode({
-              'sessionId': sessionId,
-              'captchaAnswer': captchaAnswer,
+              'content': content,
+              if (fields != null) 'fields': fields.toJson(),
             }),
           )
-          .timeout(const Duration(seconds: 15));
+          .timeout(const Duration(seconds: 20));
 
-      if (response.statusCode == 200) {
-        return jsonDecode(response.body);
+      final json = jsonDecode(response.body);
+      if (response.statusCode == 200 &&
+          json is Map<String, dynamic> &&
+          json['result'] != null) {
+        final res =
+            HscResult.fromJson(Map<String, dynamic>.from(json['result']));
+        return (success: true, result: res, error: null);
       }
-    } catch (_) {}
-    return null;
+      return (
+        success: false,
+        result: null,
+        error: json is Map
+            ? json['error']?.toString() ?? 'রেজাল্ট শিট পার্স করা যায়নি'
+            : 'রেজাল্ট শিট পার্স করা যায়নি'
+      );
+    } catch (e) {
+      return (
+        success: false,
+        result: null,
+        error: 'রেজাল্ট শিট পার্স ব্যর্থ হয়েছে ($e)'
+      );
+    }
   }
 }
-

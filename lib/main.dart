@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:provider/provider.dart';
 import 'config/theme.dart';
 import 'providers/language_provider.dart';
@@ -7,17 +6,14 @@ import 'providers/auth_provider.dart';
 import 'providers/services_provider.dart';
 import 'providers/dashboard_provider.dart';
 import 'screens/main_navigation_screen.dart';
+import 'services/api_service.dart';
 import 'widgets/common/jonobondhu_chat_overlay.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
-  try {
-    await dotenv.load(fileName: ".env");
-  } catch (e) {
-    debugPrint(
-        "Notice: .env file not loaded ($e), using default environment configuration.");
-  }
+  // Asynchronously trigger server warm-up to pre-warm backend instances
+  ApiService.warmUp();
 
   runApp(const DishariApp());
 }

@@ -6,11 +6,13 @@ import '../services/seed_data.dart';
 class ServicesProvider extends ChangeNotifier {
   List<Service> _services = SeedData.officialServices;
   bool _isLoading = false;
+  bool _isOffline = false;
   String? _selectedCategory;
   String _searchQuery = '';
 
   List<Service> get services => _services;
   bool get isLoading => _isLoading;
+  bool get isOffline => _isOffline;
   String? get selectedCategory => _selectedCategory;
   String get searchQuery => _searchQuery;
 
@@ -51,9 +53,23 @@ class ServicesProvider extends ChangeNotifier {
   }
 
   Future<void> loadServices() async {
-    final fetched = await ApiService.fetchAllServices();
-    if (fetched.isNotEmpty) {
-      _services = fetched;
+    // Show cached/seed services immediately if empty
+    if (_services.isEmpty) {
+      _services = SeedData.officialServices;
+      _isLoading = false;
+      notifyListeners();
+    }
+
+    try {
+      final fetched = await ApiService.fetchAllServices();
+      if (fetched.isNotEmpty) {
+        _services = fetched;
+        _isOffline = ApiService.isOffline;
+        _isLoading = false;
+        notifyListeners();
+      }
+    } catch (_) {
+      _isOffline = true;
       _isLoading = false;
       notifyListeners();
     }

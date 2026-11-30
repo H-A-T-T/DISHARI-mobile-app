@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:image_picker/image_picker.dart';
@@ -10,6 +11,7 @@ import '../providers/auth_provider.dart';
 import '../providers/dashboard_provider.dart';
 import '../providers/language_provider.dart';
 import '../services/n8n_service.dart';
+import '../utils/image_utils.dart';
 import '../widgets/common/dishari_logo.dart';
 import '../widgets/common/jonobondhu_chat_overlay.dart';
 import 'main_navigation_screen.dart';
@@ -61,10 +63,16 @@ class _LoginScreenState extends State<LoginScreen> {
 
     try {
       final picker = ImagePicker();
-      final picked = await picker.pickImage(source: source, imageQuality: 98);
+      final picked = await picker.pickImage(
+        source: source,
+        imageQuality: 80,
+        maxWidth: 1600,
+        maxHeight: 1600,
+      );
       if (picked == null) return;
 
-      final file = File(picked.path);
+      final originalFile = File(picked.path);
+      final file = await ImageUtils.prepareImageForUpload(originalFile);
 
       if (!mounted) return;
       showDialog(
@@ -1297,28 +1305,30 @@ class _LoginScreenState extends State<LoginScreen> {
                   ),
                   const SizedBox(height: 14),
 
-                  // 1-Click Demo Citizen Login
-                  SizedBox(
-                    width: double.infinity,
-                    child: OutlinedButton.icon(
-                      onPressed: auth.isLoading ? null : _handleDemoLogin,
-                      icon: const Icon(Icons.person_pin_outlined, size: 16, color: AppColors.primaryGreen),
-                      label: Text(
-                        langProvider.t('dashboard.demoLogin'),
-                        style: GoogleFonts.notoSansBengali(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w700,
-                          color: AppColors.primaryGreen,
+                  // 1-Click Demo Citizen Login (hidden in release builds)
+                  if (!kReleaseMode) ...[
+                    SizedBox(
+                      width: double.infinity,
+                      child: OutlinedButton.icon(
+                        onPressed: auth.isLoading ? null : _handleDemoLogin,
+                        icon: const Icon(Icons.person_pin_outlined, size: 16, color: AppColors.primaryGreen),
+                        label: Text(
+                          langProvider.t('dashboard.demoLogin'),
+                          style: GoogleFonts.notoSansBengali(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.primaryGreen,
+                          ),
+                        ),
+                        style: OutlinedButton.styleFrom(
+                          side: const BorderSide(color: AppColors.primaryGreen),
+                          padding: const EdgeInsets.symmetric(vertical: 11),
+                          shape: const RoundedRectangleBorder(borderRadius: BorderRadius.zero),
                         ),
                       ),
-                      style: OutlinedButton.styleFrom(
-                        side: const BorderSide(color: AppColors.primaryGreen),
-                        padding: const EdgeInsets.symmetric(vertical: 11),
-                        shape: const RoundedRectangleBorder(borderRadius: BorderRadius.zero),
-                      ),
                     ),
-                  ),
-                  const SizedBox(height: 16),
+                    const SizedBox(height: 16),
+                  ],
 
                   // Registration Navigation
                   Center(

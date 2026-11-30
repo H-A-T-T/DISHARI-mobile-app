@@ -12,6 +12,7 @@ class DashboardProvider extends ChangeNotifier {
   List<CitizenDeadline> _deadlines = SeedData.defaultDeadlines;
   bool _isLoading = false;
   bool _hasError = false;
+  bool _isOffline = false;
   String? _errorMessage;
   int _activeTab = 0; // Sub-tab index within Dashboard: 0: Overview, 1: Applications, 2: Profile
 
@@ -20,6 +21,7 @@ class DashboardProvider extends ChangeNotifier {
   List<CitizenDeadline> get deadlines => _deadlines;
   bool get isLoading => _isLoading;
   bool get hasError => _hasError;
+  bool get isOffline => _isOffline;
   String? get errorMessage => _errorMessage;
   int get activeTab => _activeTab;
 
@@ -29,6 +31,16 @@ class DashboardProvider extends ChangeNotifier {
 
   void setActiveTab(int index) {
     _activeTab = index;
+    notifyListeners();
+  }
+
+  void setDeadlinesForTesting(List<CitizenDeadline> deadlines) {
+    _deadlines = deadlines;
+    notifyListeners();
+  }
+
+  void setDocumentsForTesting(List<CitizenDocument> documents) {
+    _documents = documents;
     notifyListeners();
   }
 
@@ -95,11 +107,13 @@ class DashboardProvider extends ChangeNotifier {
         _deadlines = netDeadlines;
       }
 
+      _isOffline = ApiService.isOffline;
       _hasError = false;
       _errorMessage = null;
       notifyListeners();
     } catch (e) {
       debugPrint('Dashboard data fetch notice: $e');
+      _isOffline = true;
       _hasError = false;
       // Guarantee fallback to seed data so screens never crash or stay blank
       if (_documents.isEmpty && isDemo) {
@@ -204,6 +218,11 @@ class DashboardProvider extends ChangeNotifier {
       notifyListeners();
       return false;
     }
+  }
+
+  void removeDocumentLocally(int id) {
+    _documents.removeWhere((d) => d.id == id);
+    notifyListeners();
   }
 
   Future<({bool success, CitizenApplication? application, String? error})> createApplication({

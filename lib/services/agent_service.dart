@@ -53,17 +53,36 @@ Core Principles:
 ''';
 
   /// Sends a query to the AI agent.
-  /// Dynamically queries real AI (Gemini / OpenAI / Custom AI) with history and flexible reasoning.
-  /// Falls back smoothly to backend and smart contextual civic reasoning.
-  static Future<String> getReply({
+  /// Primary behavior: route through backend Jonobondhu API endpoint (/api/chat/jonobondhu).
+  /// If GEMINI_API_KEY is configured via --dart-define, cascades through configured GEMINI_MODELS with debug logging.
+  /// Falls back smoothly to smart contextual civic reasoning if offline or unreachable.
+  static Future<({String reply, Map<String, dynamic>? navCard})> getReply({
     required String prompt,
     required bool isBn,
     List<({bool isUser, String text})>? history,
   }) async {
     final cleanPrompt = prompt.trim();
-    if (cleanPrompt.isEmpty) return '';
+    if (cleanPrompt.isEmpty) return (reply: '', navCard: null);
 
-    // 1. Try Google Gemini API directly if GEMINI_API_KEY is present (real dynamic AI)
+    // 1. Primary path: Call backend Jonobondhu AI endpoint (/api/chat/jonobondhu)
+    try {
+      final backendResult = await ApiService.chatJonobondhu(
+        message: cleanPrompt,
+        isBn: isBn,
+        history: history,
+      );
+      if (backendResult != null) {
+        final replyText = backendResult.reply.trim();
+        // If backend gave a dynamic answer (not the generic fallback prompt), use it
+        if (!replyText.contains('আমি জনবন্ধু, আপনার নাগরিক ডিজিটাল বন্ধু')) {
+          return (reply: replyText, navCard: backendResult.navCard);
+        }
+      }
+    } catch (e) {
+      debugPrint('AgentService: Backend chat endpoint error: $e');
+    }
+
+    // 2. Direct Gemini API call if GEMINI_API_KEY is explicitly passed via --dart-define
     if (EnvConfig.geminiApiKey.isNotEmpty) {
       try {
         final geminiReply = await _callGeminiApi(
@@ -73,64 +92,16 @@ Core Principles:
           history: history,
         );
         if (geminiReply != null && geminiReply.trim().isNotEmpty) {
-          return geminiReply.trim();
+          return (reply: geminiReply.trim(), navCard: null);
         }
       } catch (e) {
-        debugPrint('Gemini API error, falling back to alternative: $e');
+        debugPrint('Gemini API error, falling back to local reasoning: $e');
       }
     }
 
-    // 2. Try OpenAI API if OPENAI_API_KEY is present
-    if (EnvConfig.openaiApiKey.isNotEmpty) {
-      try {
-        final openaiReply = await _callOpenAiApi(
-          apiKey: EnvConfig.openaiApiKey,
-          prompt: cleanPrompt,
-          isBn: isBn,
-          history: history,
-        );
-        if (openaiReply != null && openaiReply.trim().isNotEmpty) {
-          return openaiReply.trim();
-        }
-      } catch (e) {
-        debugPrint('OpenAI API error, falling back to alternative: $e');
-      }
-    }
-
-    // 3. Try custom AI_API_URL if configured
-    if (EnvConfig.aiApiUrl.isNotEmpty) {
-      try {
-        final customReply = await _callCustomAiApi(
-          url: EnvConfig.aiApiUrl,
-          prompt: cleanPrompt,
-          isBn: isBn,
-        );
-        if (customReply != null && customReply.trim().isNotEmpty) {
-          return customReply.trim();
-        }
-      } catch (e) {
-        debugPrint('Custom AI API error, falling back to alternative: $e');
-      }
-    }
-
-    // 4. Try backend Jonobondhu AI endpoint (/api/chat/jonobondhu)
-    try {
-      final backendReply = await ApiService.chatJonobondhu(
-        message: cleanPrompt,
-        isBn: isBn,
-        history: history,
-      );
-      if (backendReply != null && backendReply.trim().isNotEmpty) {
-        final replyText = backendReply.trim();
-        // If the backend gave a dynamic answer (not the generic fallback prompt), use it
-        if (!replyText.contains('আমি জনবন্ধু, আপনার নাগরিক ডিজিটাল বন্ধু')) {
-          return replyText;
-        }
-      }
-    } catch (_) {}
-
-    // 5. Intelligent contextual local fallback (smart, tailored, never rigid)
-    return getLocalFallbackReply(cleanPrompt, isBn, history: history);
+    // 3. Contextual local fallback (smart, tailored, never rigid)
+    final localReply = getLocalFallbackReply(cleanPrompt, isBn, history: history);
+    return (reply: localReply, navCard: null);
   }
 
   /// Analyzes a citizen document using Backend Universal OCR (/api/documents/scan-ocr).
@@ -282,7 +253,7 @@ ${userPrompt != null && userPrompt.trim().isNotEmpty ? "\n💬 **Inquiry:** $use
       },
     });
 
-    final geminiModels = ['gemini-1.5-flash', 'gemini-2.0-flash', 'gemini-1.5-pro'];
+    final geminiModels = EnvConfig.geminiModels;
     for (final model in geminiModels) {
       try {
         final uri = Uri.parse(
@@ -310,87 +281,11 @@ ${userPrompt != null && userPrompt.trim().isNotEmpty ? "\n💬 **Inquiry:** $use
             }
           }
         } else {
-          debugPrint('Gemini API ($model) status: ${response.statusCode}');
+          debugPrint('Gemini model $model failed with HTTP ${response.statusCode}');
         }
       } catch (e) {
-        debugPrint('Gemini API ($model) error: $e');
+        debugPrint('Gemini model $model failed with exception: $e');
       }
-    }
-    return null;
-  }
-
-  /// Call OpenAI Chat Completions API
-  static Future<String?> _callOpenAiApi({
-    required String apiKey,
-    required String prompt,
-    required bool isBn,
-    List<({bool isUser, String text})>? history,
-  }) async {
-    final uri = Uri.parse('https://api.openai.com/v1/chat/completions');
-
-    final List<Map<String, String>> messages = [
-      {'role': 'system', 'content': isBn ? _systemPromptBn : _systemPromptEn},
-    ];
-
-    if (history != null && history.isNotEmpty) {
-      final recent = history.length > 4 ? history.sublist(history.length - 4) : history;
-      for (final msg in recent) {
-        messages.add({
-          'role': msg.isUser ? 'user' : 'assistant',
-          'content': msg.text,
-        });
-      }
-    }
-
-    messages.add({'role': 'user', 'content': prompt});
-
-    final response = await http
-        .post(
-          uri,
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': 'Bearer $apiKey',
-          },
-          body: jsonEncode({
-            'model': 'gpt-4o-mini',
-            'messages': messages,
-            'temperature': 0.4,
-            'max_tokens': 600,
-          }),
-        )
-        .timeout(const Duration(seconds: 12));
-
-    if (response.statusCode == 200) {
-      final json = jsonDecode(response.body);
-      final choices = json['choices'] as List?;
-      if (choices != null && choices.isNotEmpty) {
-        return choices[0]['message']?['content']?.toString().trim();
-      }
-    }
-    return null;
-  }
-
-  /// Call custom webhook / proxy / FastAPI AI endpoint
-  static Future<String?> _callCustomAiApi({
-    required String url,
-    required String prompt,
-    required bool isBn,
-  }) async {
-    final uri = Uri.parse(url);
-    final response = await http
-        .post(
-          uri,
-          headers: {'Content-Type': 'application/json'},
-          body: jsonEncode({
-            'prompt': prompt,
-            'language': isBn ? 'bn' : 'en',
-          }),
-        )
-        .timeout(const Duration(seconds: 10));
-
-    if (response.statusCode == 200) {
-      final json = jsonDecode(response.body);
-      return json['reply'] ?? json['response'] ?? json['text'] ?? json['message'];
     }
     return null;
   }

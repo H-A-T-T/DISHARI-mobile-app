@@ -55,6 +55,33 @@ class _ServicesScreenState extends State<ServicesScreen> {
       color: AppColors.bgPage,
       child: CustomScrollView(
         slivers: [
+          if (servicesProvider.isOffline)
+            SliverToBoxAdapter(
+              child: Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+                color: const Color(0xFFFEF3C7),
+                child: Row(
+                  children: [
+                    const Icon(Icons.wifi_off, size: 14, color: Color(0xFF92400E)),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        isBn
+                            ? 'অফলাইন মোড: সংরক্ষিত ও ক্যাশড সেবা প্রদর্শিত হচ্ছে'
+                            : 'Offline mode: displaying saved & cached services',
+                        style: GoogleFonts.notoSansBengali(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          color: const Color(0xFF92400E),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+
           // Official Header Banner
           SliverToBoxAdapter(
             child: Container(

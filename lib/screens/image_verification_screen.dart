@@ -11,6 +11,7 @@ import '../providers/auth_provider.dart';
 import '../providers/dashboard_provider.dart';
 import '../providers/language_provider.dart';
 import '../services/n8n_service.dart';
+import '../utils/image_utils.dart';
 
 class ImageVerificationScreen extends StatefulWidget {
   final File initialImageFile;
@@ -364,12 +365,14 @@ class _ImageVerificationScreenState extends State<ImageVerificationScreen> {
     try {
       final picked = await _picker.pickImage(
         source: source,
-        imageQuality: 85,
-        maxWidth: 2000,
+        imageQuality: 80,
+        maxWidth: 1600,
+        maxHeight: 1600,
       );
       if (picked != null) {
+        final optimized = await ImageUtils.prepareImageForUpload(File(picked.path));
         setState(() {
-          _currentImageFile = File(picked.path);
+          _currentImageFile = optimized;
           _errorMessage = null;
         });
         await _processWithN8nWorkflow();
@@ -388,8 +391,10 @@ class _ImageVerificationScreenState extends State<ImageVerificationScreen> {
       // নতুন file_picker এ FilePicker.platform নেই, সরাসরি pickFile
       final picked = await FilePicker.pickFile(type: FileType.any);
       if (picked != null && picked.path != null) {
+        final original = File(picked.path!);
+        final optimized = await ImageUtils.prepareImageForUpload(original);
         setState(() {
-          _currentImageFile = File(picked.path!);
+          _currentImageFile = optimized;
           _errorMessage = null;
         });
         await _processWithN8nWorkflow();
@@ -410,21 +415,32 @@ class _ImageVerificationScreenState extends State<ImageVerificationScreen> {
     });
 
     try {
+      // Ensure image is optimized before extraction
+      final preparedFile = await ImageUtils.prepareImageForUpload(_currentImageFile);
       final result = await N8nService.extractImageInfo(
-        imageFile: _currentImageFile,
+        imageFile: preparedFile,
         docType: widget.initialDocType,
       );
 
       if (mounted) {
         setState(() {
           _isProcessing = false;
-          if (result['success'] == true) {
+          final src = result['source']?.toString().toLowerCase() ?? '';
+          final isSkeleton = result['isSkeleton'] == true ||
+              src.contains('skeleton') ||
+              src.contains('document_skeleton');
+
+          if (result['success'] == true && !isSkeleton) {
             final data = result['data'] as Map<String, dynamic>? ?? {};
             _extractionSource = result['source'] as String?;
             _populateControllers(data);
           } else {
-            _errorMessage =
-                result['error']?.toString() ?? 'তথ্য উদ্ধার সম্ভব হয়নি';
+            // Skeleton or failed scan: open fields for manual entry with clear message
+            final data = result['data'] as Map<String, dynamic>? ?? {};
+            _extractionSource = null; // Do NOT show as verified/success
+            _populateControllers(data);
+            _errorMessage = result['error']?.toString() ??
+                'স্বয়ংক্রিয়ভাবে তথ্য শনাক্ত করা যায়নি। অনুগ্রহ করে নিচের তথ্যগুলো নিজে পূরণ বা সংশোধন করুন।';
           }
         });
       }

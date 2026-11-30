@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -9,10 +10,14 @@ import '../../providers/dashboard_provider.dart';
 import '../../providers/language_provider.dart';
 import '../../screens/login_screen.dart';
 import '../../screens/register_screen.dart';
+import '../../services/api_service.dart';
+import '../../utils/document_cache.dart';
+import 'document_viewer_screen.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:image_picker/image_picker.dart';
+import '../../utils/image_utils.dart';
 import '../../screens/image_verification_screen.dart';
 
 class DocumentLockerTab extends StatefulWidget {
@@ -26,6 +31,11 @@ class _DocumentLockerTabState extends State<DocumentLockerTab> {
   String _activeFolder = 'all';
   String _searchQuery = '';
   final TextEditingController _searchController = TextEditingController();
+
+  bool _isMultiSelectMode = false;
+  final Set<int> _selectedIds = {};
+  final Set<int> _pendingDeleteIds = {};
+  Timer? _pendingDeleteTimer;
 
   final List<({String type, String nameBn, String nameEn, bool required})> _docTypes = [
     (type: 'nid_front', nameBn: 'জাতীয় পরিচয়পত্র (সামনের অংশ)', nameEn: 'National ID (Front)', required: true),
@@ -51,6 +61,13 @@ class _DocumentLockerTabState extends State<DocumentLockerTab> {
 
   @override
   void dispose() {
+    if (_pendingDeleteIds.isNotEmpty) {
+      final ids = List<int>.from(_pendingDeleteIds);
+      for (final id in ids) {
+        ApiService.deleteDocument(id);
+      }
+    }
+    _pendingDeleteTimer?.cancel();
     _searchController.dispose();
     super.dispose();
   }
@@ -74,11 +91,14 @@ class _DocumentLockerTabState extends State<DocumentLockerTab> {
               final picker = ImagePicker();
               final XFile? image = await picker.pickImage(
                 source: ImageSource.camera,
-                imageQuality: 98,
+                imageQuality: 80,
+                maxWidth: 1600,
+                maxHeight: 1600,
               );
 
               if (image != null && context.mounted) {
-                final file = File(image.path);
+                final file = await ImageUtils.prepareImageForUpload(File(image.path));
+                if (!context.mounted) return;
                 Navigator.pop(ctx);
                 Navigator.push(
                   context,
@@ -96,11 +116,14 @@ class _DocumentLockerTabState extends State<DocumentLockerTab> {
               final picker = ImagePicker();
               final XFile? image = await picker.pickImage(
                 source: ImageSource.gallery,
-                imageQuality: 98,
+                imageQuality: 80,
+                maxWidth: 1600,
+                maxHeight: 1600,
               );
 
               if (image != null && context.mounted) {
-                final file = File(image.path);
+                final file = await ImageUtils.prepareImageForUpload(File(image.path));
+                if (!context.mounted) return;
                 Navigator.pop(ctx);
                 Navigator.push(
                   context,
@@ -477,6 +500,32 @@ class _DocumentLockerTabState extends State<DocumentLockerTab> {
                 child: ElevatedButton.icon(
                   onPressed: () {
                     Navigator.pop(ctx);
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => DocumentViewerScreen(document: doc),
+                      ),
+                    );
+                  },
+                  icon: const Icon(Icons.fullscreen, size: 18),
+                  label: Text(
+                    isBn ? 'নথিটি পূর্ণ পর্দায় দেখুন' : 'View Fullscreen Document',
+                    style: GoogleFonts.notoSansBengali(fontSize: 12, fontWeight: FontWeight.w700),
+                  ),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppColors.primaryGreen,
+                    foregroundColor: Colors.white,
+                    shape: const RoundedRectangleBorder(),
+                    padding: const EdgeInsets.symmetric(vertical: 11),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 8),
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  onPressed: () {
+                    Navigator.pop(ctx);
                     _showShareDocumentDialog(doc, isBn);
                   },
                   icon: const Icon(Icons.share, size: 16),
@@ -484,9 +533,9 @@ class _DocumentLockerTabState extends State<DocumentLockerTab> {
                     isBn ? 'নথি শেয়ার ও তথ্য ডকেট কপি' : 'Share Document & Docket',
                     style: GoogleFonts.notoSansBengali(fontSize: 12, fontWeight: FontWeight.w700),
                   ),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: AppColors.primaryGreen,
-                    foregroundColor: Colors.white,
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: AppColors.primaryGreen,
+                    side: const BorderSide(color: AppColors.primaryGreen),
                     shape: const RoundedRectangleBorder(),
                     padding: const EdgeInsets.symmetric(vertical: 11),
                   ),
@@ -811,6 +860,341 @@ class _DocumentLockerTabState extends State<DocumentLockerTab> {
     );
   }
 
+  Widget _buildThumbnail(CitizenDocument doc) {
+    final isPdf = DocumentCache.isPdf(doc);
+    if (isPdf) {
+      return Container(
+        width: 42,
+        height: 42,
+        color: Colors.red.shade50,
+        child: const Icon(Icons.picture_as_pdf, color: AppColors.primaryRed, size: 22),
+      );
+    }
+
+    final bytes = DocumentCache.getOrDecodeBytes(doc.id, doc.fileData);
+    if (bytes != null && bytes.isNotEmpty) {
+      return ClipRRect(
+        child: Image.memory(
+          bytes,
+          width: 42,
+          height: 42,
+          cacheWidth: 160,
+          cacheHeight: 160,
+          fit: BoxFit.cover,
+          errorBuilder: (_, __, ___) => Container(
+            width: 42,
+            height: 42,
+            color: AppColors.lightGreen50,
+            child: const Icon(Icons.description_outlined, color: AppColors.primaryGreen, size: 20),
+          ),
+        ),
+      );
+    }
+
+    return Container(
+      width: 42,
+      height: 42,
+      color: AppColors.lightGreen50,
+      child: const Icon(Icons.description_outlined, color: AppColors.primaryGreen, size: 20),
+    );
+  }
+
+  Widget _buildLoadingSkeletons() {
+    return ListView.separated(
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      itemCount: 4,
+      separatorBuilder: (_, __) => const SizedBox(height: 8),
+      itemBuilder: (_, __) => Container(
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: AppColors.bgSurface,
+          border: Border.all(color: AppColors.border),
+        ),
+        child: Row(
+          children: [
+            Container(
+              width: 42,
+              height: 42,
+              color: AppColors.bgMuted,
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Container(
+                    width: 140,
+                    height: 14,
+                    color: AppColors.bgMuted,
+                  ),
+                  const SizedBox(height: 6),
+                  Container(
+                    width: 90,
+                    height: 10,
+                    color: AppColors.bgMuted,
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildErrorState(BuildContext context, bool isBn, DashboardProvider dashboard, AuthProvider auth) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(24),
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: AppColors.bgSurface,
+        border: Border.all(color: AppColors.border),
+      ),
+      child: Column(
+        children: [
+          const Icon(Icons.error_outline, size: 36, color: AppColors.primaryRed),
+          const SizedBox(height: 8),
+          Text(
+            dashboard.errorMessage ?? (isBn ? 'নথি লোড করতে সমস্যা হয়েছে' : 'Failed to load documents'),
+            style: GoogleFonts.notoSansBengali(
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+              color: AppColors.textPrimary,
+            ),
+            textAlign: TextAlign.center,
+          ),
+          const SizedBox(height: 12),
+          ElevatedButton.icon(
+            onPressed: () => dashboard.loadDashboardData(auth.user?.id, isDemo: auth.user?.id == 1),
+            icon: const Icon(Icons.refresh, size: 14),
+            label: Text(
+              isBn ? 'পুনরায় চেষ্টা করুন' : 'Retry',
+              style: GoogleFonts.notoSansBengali(fontSize: 12, fontWeight: FontWeight.w700),
+            ),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.primaryGreen,
+              foregroundColor: Colors.white,
+              shape: const RoundedRectangleBorder(),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _showExportDialog({required List<CitizenDocument> allDocs, bool selectedOnly = false}) {
+    final isBn = Provider.of<LanguageProvider>(context, listen: false).isBn;
+    bool includeFileData = false;
+
+    final targetDocs = selectedOnly
+        ? allDocs.where((d) => _selectedIds.contains(d.id)).toList()
+        : allDocs;
+
+    if (targetDocs.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            isBn ? 'এক্সপোর্ট করার জন্য কোনো নথি নেই' : 'No documents to export',
+            style: GoogleFonts.notoSansBengali(),
+          ),
+        ),
+      );
+      return;
+    }
+
+    showDialog(
+      context: context,
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (context, setDlgState) {
+            return AlertDialog(
+              backgroundColor: AppColors.bgSurface,
+              shape: const RoundedRectangleBorder(),
+              title: Text(
+                isBn ? 'নাগরিক ভল্ট এক্সপোর্ট (JSON)' : 'Export Citizen Vault (JSON)',
+                style: GoogleFonts.notoSansBengali(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.textPrimary,
+                ),
+              ),
+              content: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    isBn
+                        ? 'মোট ${AppConstants.toBengaliNumber(targetDocs.length)}টি নথির মেটাডাটা ও তথ্য স্ট্যান্ডার্ড JSON ফরম্যাটে এক্সপোর্ট হবে।'
+                        : 'Exporting metadata and records for ${targetDocs.length} document(s) in JSON format.',
+                    style: GoogleFonts.notoSansBengali(
+                      fontSize: 12,
+                      color: AppColors.textSecondary,
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  CheckboxListTile(
+                    contentPadding: EdgeInsets.zero,
+                    controlAffinity: ListTileControlAffinity.leading,
+                    title: Text(
+                      isBn ? 'মূল ফাইল ডেটা অন্তর্ভুক্ত করুন (Base64)' : 'Include raw file data (Base64)',
+                      style: GoogleFonts.notoSansBengali(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.textPrimary,
+                      ),
+                    ),
+                    subtitle: Text(
+                      isBn
+                          ? 'ফাইলের আকার বড় হতে পারে (ডিফল্ট: বন্ধ)'
+                          : 'May produce larger export file (Default: off)',
+                      style: GoogleFonts.notoSansBengali(
+                        fontSize: 10,
+                        color: AppColors.textMuted,
+                      ),
+                    ),
+                    value: includeFileData,
+                    activeColor: AppColors.primaryGreen,
+                    onChanged: (val) => setDlgState(() => includeFileData = val ?? false),
+                  ),
+                ],
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  child: Text(
+                    isBn ? 'বাতিল' : 'Cancel',
+                    style: GoogleFonts.notoSansBengali(color: AppColors.textSecondary),
+                  ),
+                ),
+                ElevatedButton.icon(
+                  onPressed: () async {
+                    Navigator.pop(ctx);
+                    await DocumentCache.shareVaultExport(
+                      targetDocs,
+                      includeFileData: includeFileData,
+                      isBn: isBn,
+                    );
+                  },
+                  icon: const Icon(Icons.share, size: 14),
+                  label: Text(
+                    isBn ? 'এক্সপোর্ট ও শেয়ার' : 'Export & Share',
+                    style: GoogleFonts.notoSansBengali(fontSize: 12, fontWeight: FontWeight.w700),
+                  ),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppColors.primaryGreen,
+                    foregroundColor: Colors.white,
+                    shape: const RoundedRectangleBorder(),
+                  ),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+  }
+
+  void _confirmBulkDelete() {
+    final isBn = Provider.of<LanguageProvider>(context, listen: false).isBn;
+    final count = _selectedIds.length;
+    showDialog(
+      context: context,
+      builder: (ctx) {
+        return AlertDialog(
+          backgroundColor: AppColors.bgSurface,
+          shape: const RoundedRectangleBorder(),
+          title: Text(
+            isBn ? 'নির্বাচিত নথি মুছে ফেলতে চান?' : 'Delete Selected Documents?',
+            style: GoogleFonts.notoSansBengali(
+              fontSize: 16,
+              fontWeight: FontWeight.w700,
+              color: AppColors.textPrimary,
+            ),
+          ),
+          content: Text(
+            isBn
+                ? 'আপনি কি নিশ্চিত যে ${AppConstants.toBengaliNumber(count)}টি নথি লকার থেকে মুছে ফেলবেন?'
+                : 'Are you sure you want to delete $count document(s) from your locker?',
+            style: GoogleFonts.notoSansBengali(fontSize: 13, color: AppColors.textSecondary),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: Text(
+                isBn ? 'বাতিল' : 'Cancel',
+                style: GoogleFonts.notoSansBengali(color: AppColors.textSecondary),
+              ),
+            ),
+            ElevatedButton(
+              onPressed: () {
+                Navigator.pop(ctx);
+                _executeBulkDelete();
+              },
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.primaryRed,
+                foregroundColor: Colors.white,
+                shape: const RoundedRectangleBorder(),
+              ),
+              child: Text(
+                isBn ? 'মুছে ফেলুন' : 'Delete',
+                style: GoogleFonts.notoSansBengali(fontWeight: FontWeight.w700),
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  void _executeBulkDelete() {
+    final isBn = Provider.of<LanguageProvider>(context, listen: false).isBn;
+    final idsToDelete = Set<int>.from(_selectedIds);
+    setState(() {
+      _isMultiSelectMode = false;
+      _selectedIds.clear();
+      _pendingDeleteIds.addAll(idsToDelete);
+    });
+
+    _pendingDeleteTimer?.cancel();
+    _pendingDeleteTimer = Timer(const Duration(seconds: 5), () async {
+      final dashboard = context.read<DashboardProvider>();
+      for (final id in idsToDelete) {
+        await ApiService.deleteDocument(id);
+        dashboard.removeDocumentLocally(id);
+      }
+      if (mounted) {
+        setState(() {
+          _pendingDeleteIds.removeAll(idsToDelete);
+        });
+      }
+    });
+
+    ScaffoldMessenger.of(context).clearSnackBars();
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          isBn
+              ? '${AppConstants.toBengaliNumber(idsToDelete.length)}টি নথি মুছে ফেলা হয়েছে'
+              : '${idsToDelete.length} document(s) deleted',
+          style: GoogleFonts.notoSansBengali(),
+        ),
+        duration: const Duration(seconds: 5),
+        action: SnackBarAction(
+          label: isBn ? 'পূর্বাবস্থায় ফেরান' : 'Undo',
+          textColor: Colors.amber,
+          onPressed: () {
+            _pendingDeleteTimer?.cancel();
+            setState(() {
+              _pendingDeleteIds.removeAll(idsToDelete);
+            });
+          },
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final langProvider = context.watch<LanguageProvider>();
@@ -832,9 +1216,12 @@ class _DocumentLockerTabState extends State<DocumentLockerTab> {
     final allDocs = dashboard.documents;
     final percent = dashboard.completenessPercent;
 
+    // Filter out items pending deletion
+    final visibleAllDocs = allDocs.where((d) => !_pendingDeleteIds.contains(d.id)).toList();
+
     // Filter by Folder Category
     final currentFolderObj = _folders.firstWhere((f) => f.id == _activeFolder, orElse: () => _folders.first);
-    final folderDocs = allDocs.where((d) {
+    final folderDocs = visibleAllDocs.where((d) {
       if (_activeFolder == 'all') return true;
       return currentFolderObj.docTypes.contains(d.docType);
     }).toList();
@@ -857,7 +1244,7 @@ class _DocumentLockerTabState extends State<DocumentLockerTab> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            if (dashboard.isLoading)
+            if (dashboard.isLoading && visibleAllDocs.isNotEmpty)
               const Padding(
                 padding: EdgeInsets.only(bottom: 12),
                 child: LinearProgressIndicator(
@@ -896,18 +1283,35 @@ class _DocumentLockerTabState extends State<DocumentLockerTab> {
                         ),
                       ),
                       const SizedBox(width: 8),
+                      // Export Vault Button
+                      OutlinedButton.icon(
+                        onPressed: () => _showExportDialog(allDocs: visibleAllDocs, selectedOnly: false),
+                        icon: const Icon(Icons.file_download_outlined, size: 14),
+                        label: Text(
+                          isBn ? 'এক্সপোর্ট' : 'Export',
+                          style: GoogleFonts.notoSansBengali(fontSize: 11, fontWeight: FontWeight.w700),
+                        ),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: AppColors.primaryGreen,
+                          side: const BorderSide(color: AppColors.primaryGreen),
+                          shape: const RoundedRectangleBorder(),
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      // Upload Button
                       ElevatedButton.icon(
                         onPressed: _showUploadDialog,
                         icon: const Icon(Icons.add, size: 14),
                         label: Text(
                           isBn ? 'আপলোড' : 'Upload',
-                          style: GoogleFonts.notoSansBengali(fontSize: 12, fontWeight: FontWeight.w700),
+                          style: GoogleFonts.notoSansBengali(fontSize: 11, fontWeight: FontWeight.w700),
                         ),
                         style: ElevatedButton.styleFrom(
                           backgroundColor: AppColors.primaryGreen,
                           foregroundColor: Colors.white,
                           shape: const RoundedRectangleBorder(),
-                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
                         ),
                       ),
                     ],
@@ -1018,8 +1422,76 @@ class _DocumentLockerTabState extends State<DocumentLockerTab> {
             ),
             const SizedBox(height: 14),
 
-            // Uploaded Documents List
-            if (filteredDocs.isEmpty) ...[
+            // Multi-Select Action Bar
+            if (_isMultiSelectMode) ...[
+              Container(
+                margin: const EdgeInsets.only(bottom: 12),
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                decoration: const BoxDecoration(
+                  color: AppColors.primaryGreen,
+                ),
+                child: Row(
+                  children: [
+                    Checkbox(
+                      value: filteredDocs.isNotEmpty &&
+                          filteredDocs.every((d) => _selectedIds.contains(d.id)),
+                      onChanged: (val) {
+                        setState(() {
+                          if (val == true) {
+                            _selectedIds.addAll(filteredDocs.map((d) => d.id));
+                          } else {
+                            _selectedIds.clear();
+                            _isMultiSelectMode = false;
+                          }
+                        });
+                      },
+                      activeColor: Colors.white,
+                      checkColor: AppColors.primaryGreen,
+                    ),
+                    Text(
+                      isBn
+                          ? '${AppConstants.toBengaliNumber(_selectedIds.length)}টি নির্বাচিত'
+                          : '${_selectedIds.length} Selected',
+                      style: GoogleFonts.notoSansBengali(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: Colors.white,
+                      ),
+                    ),
+                    const Spacer(),
+                    IconButton(
+                      icon: const Icon(Icons.file_download_outlined, color: Colors.white, size: 20),
+                      tooltip: isBn ? 'নির্বাচিত এক্সপোর্ট' : 'Export Selected',
+                      onPressed: _selectedIds.isEmpty
+                          ? null
+                          : () => _showExportDialog(allDocs: visibleAllDocs, selectedOnly: true),
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.delete_outline, color: Colors.white, size: 20),
+                      tooltip: isBn ? 'মুছে ফেলুন' : 'Delete Selected',
+                      onPressed: _selectedIds.isEmpty ? null : _confirmBulkDelete,
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.close, color: Colors.white, size: 20),
+                      tooltip: isBn ? 'বাতিল' : 'Cancel',
+                      onPressed: () {
+                        setState(() {
+                          _isMultiSelectMode = false;
+                          _selectedIds.clear();
+                        });
+                      },
+                    ),
+                  ],
+                ),
+              ),
+            ],
+
+            // Content Area: Error State, Loading Skeletons, Empty State, or Documents List
+            if (dashboard.hasError) ...[
+              _buildErrorState(context, isBn, dashboard, auth),
+            ] else if (dashboard.isLoading && visibleAllDocs.isEmpty) ...[
+              _buildLoadingSkeletons(),
+            ] else if (filteredDocs.isEmpty) ...[
               Container(
                 width: double.infinity,
                 padding: const EdgeInsets.all(24),
@@ -1033,12 +1505,15 @@ class _DocumentLockerTabState extends State<DocumentLockerTab> {
                     const Icon(Icons.folder_open_outlined, size: 36, color: AppColors.textMuted),
                     const SizedBox(height: 8),
                     Text(
-                      isBn ? 'এই ফোল্ডারে কোনো নথি সংরক্ষিত নেই' : 'No documents in this folder',
+                      _searchQuery.trim().isNotEmpty
+                          ? (isBn ? 'অনুসন্ধানের সাথে কোনো নথি মেলেনি' : 'No documents match your search')
+                          : (isBn ? 'এই ফোল্ডারে কোনো নথি সংরক্ষিত নেই' : 'No documents in this folder'),
                       style: GoogleFonts.notoSansBengali(
                         fontSize: 13,
                         fontWeight: FontWeight.w600,
                         color: AppColors.textSecondary,
                       ),
+                      textAlign: TextAlign.center,
                     ),
                     const SizedBox(height: 12),
                     OutlinedButton.icon(
@@ -1061,27 +1536,81 @@ class _DocumentLockerTabState extends State<DocumentLockerTab> {
                 separatorBuilder: (_, __) => const SizedBox(height: 8),
                 itemBuilder: (context, index) {
                   final doc = filteredDocs[index];
+                  final isSelected = _selectedIds.contains(doc.id);
                   final typeTitle = CitizenDocument.getDocTypeName(doc.docType, isBn);
 
                   return InkWell(
-                    onTap: () => _showDocumentDetails(doc, isBn),
+                    onTap: () {
+                      if (_isMultiSelectMode) {
+                        setState(() {
+                          if (isSelected) {
+                            _selectedIds.remove(doc.id);
+                            if (_selectedIds.isEmpty) {
+                              _isMultiSelectMode = false;
+                            }
+                          } else {
+                            _selectedIds.add(doc.id);
+                          }
+                        });
+                      } else {
+                        _showDocumentDetails(doc, isBn);
+                      }
+                    },
+                    onLongPress: () {
+                      if (!_isMultiSelectMode) {
+                        setState(() {
+                          _isMultiSelectMode = true;
+                          _selectedIds.add(doc.id);
+                        });
+                      }
+                    },
                     child: Container(
                       padding: const EdgeInsets.all(12),
-                      decoration: const BoxDecoration(
-                        color: AppColors.bgSurface,
+                      decoration: BoxDecoration(
+                        color: isSelected ? AppColors.lightGreen50 : AppColors.bgSurface,
                         border: Border(
-                          left: BorderSide(color: AppColors.primaryGreen, width: 3),
-                          top: BorderSide(color: AppColors.border),
-                          right: BorderSide(color: AppColors.border),
-                          bottom: BorderSide(color: AppColors.border),
+                          left: BorderSide(
+                            color: isSelected ? AppColors.primaryGreen : AppColors.primaryGreen,
+                            width: isSelected ? 4 : 3,
+                          ),
+                          top: BorderSide(color: isSelected ? AppColors.primaryGreen : AppColors.border),
+                          right: BorderSide(color: isSelected ? AppColors.primaryGreen : AppColors.border),
+                          bottom: BorderSide(color: isSelected ? AppColors.primaryGreen : AppColors.border),
                         ),
                       ),
                       child: Row(
                         children: [
-                          Container(
-                            padding: const EdgeInsets.all(8),
-                            color: AppColors.lightGreen50,
-                            child: const Icon(Icons.file_present_outlined, size: 20, color: AppColors.primaryGreen),
+                          if (_isMultiSelectMode) ...[
+                            Checkbox(
+                              value: isSelected,
+                              onChanged: (val) {
+                                setState(() {
+                                  if (val == true) {
+                                    _selectedIds.add(doc.id);
+                                  } else {
+                                    _selectedIds.remove(doc.id);
+                                    if (_selectedIds.isEmpty) {
+                                      _isMultiSelectMode = false;
+                                    }
+                                  }
+                                });
+                              },
+                              activeColor: AppColors.primaryGreen,
+                            ),
+                            const SizedBox(width: 4),
+                          ],
+                          GestureDetector(
+                            onTap: () {
+                              if (!_isMultiSelectMode) {
+                                Navigator.push(
+                                  context,
+                                  MaterialPageRoute(
+                                    builder: (_) => DocumentViewerScreen(document: doc),
+                                  ),
+                                );
+                              }
+                            },
+                            child: _buildThumbnail(doc),
                           ),
                           const SizedBox(width: 10),
                           Expanded(
@@ -1090,12 +1619,16 @@ class _DocumentLockerTabState extends State<DocumentLockerTab> {
                               children: [
                                 Row(
                                   children: [
-                                    Text(
-                                      typeTitle,
-                                      style: GoogleFonts.notoSansBengali(
-                                        fontSize: 13,
-                                        fontWeight: FontWeight.w700,
-                                        color: AppColors.textPrimary,
+                                    Expanded(
+                                      child: Text(
+                                        typeTitle,
+                                        style: GoogleFonts.notoSansBengali(
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w700,
+                                          color: AppColors.textPrimary,
+                                        ),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
                                       ),
                                     ),
                                     const SizedBox(width: 6),
@@ -1126,11 +1659,25 @@ class _DocumentLockerTabState extends State<DocumentLockerTab> {
                               ],
                             ),
                           ),
-                          IconButton(
-                            icon: const Icon(Icons.share_outlined, size: 18, color: AppColors.primaryGreen),
-                            tooltip: isBn ? 'নথি শেয়ার করুন' : 'Share Document',
-                            onPressed: () => _showShareDocumentDialog(doc, isBn),
-                          ),
+                          if (!_isMultiSelectMode) ...[
+                            IconButton(
+                              icon: const Icon(Icons.fullscreen, size: 20, color: AppColors.primaryGreen),
+                              tooltip: isBn ? 'পূর্ণ পর্দায় দেখুন' : 'View Fullscreen',
+                              onPressed: () {
+                                Navigator.push(
+                                  context,
+                                  MaterialPageRoute(
+                                    builder: (_) => DocumentViewerScreen(document: doc),
+                                  ),
+                                );
+                              },
+                            ),
+                            IconButton(
+                              icon: const Icon(Icons.share_outlined, size: 18, color: AppColors.primaryGreen),
+                              tooltip: isBn ? 'নথি শেয়ার করুন' : 'Share Document',
+                              onPressed: () => _showShareDocumentDialog(doc, isBn),
+                            ),
+                          ],
                           const Icon(Icons.chevron_right, size: 18, color: AppColors.textMuted),
                         ],
                       ),

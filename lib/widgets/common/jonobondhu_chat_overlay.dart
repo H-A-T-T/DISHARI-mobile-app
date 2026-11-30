@@ -21,6 +21,7 @@ class ChatMessage {
   final String text;
   final String time;
   final File? imageFile;
+  final Map<String, dynamic>? navCard;
 
   ChatMessage({
     required this.id,
@@ -28,7 +29,26 @@ class ChatMessage {
     required this.text,
     required this.time,
     this.imageFile,
+    this.navCard,
   });
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'isUser': isUser,
+        'text': text,
+        'time': time,
+        if (navCard != null) 'navCard': navCard,
+      };
+
+  factory ChatMessage.fromJson(Map<String, dynamic> json) => ChatMessage(
+        id: json['id']?.toString() ?? '',
+        isUser: json['isUser'] == true,
+        text: json['text']?.toString() ?? '',
+        time: json['time']?.toString() ?? '',
+        navCard: json['navCard'] != null
+            ? Map<String, dynamic>.from(json['navCard'])
+            : null,
+      );
 }
 
 class JonobondhuChatOverlay extends StatefulWidget {
@@ -51,6 +71,109 @@ class JonobondhuChatOverlay extends StatefulWidget {
   /// অ্যাপের যেকোনো জায়গা থেকে জনবন্ধু AI চ্যাট খোলার স্ট্যাটিক মেথড
   static void openChat(BuildContext context) {
     _JonobondhuChatOverlayState.openChatFromContext(context);
+  }
+
+  /// Builds AI message bubble content with markdown, action tags, and optional navCard
+  static Widget buildAiMessageContent(
+    BuildContext context,
+    String rawText,
+    String time, {
+    String? msgId,
+    bool isBn = true,
+    Map<String, dynamic>? navCard,
+  }) {
+    return _JonobondhuChatOverlayState.buildAiMessageContent(
+      context,
+      rawText,
+      time,
+      msgId: msgId,
+      isBn: isBn,
+      navCard: navCard,
+    );
+  }
+
+  /// Resolves web URL paths to Flutter destinations:
+  /// - `/services/<slug>` -> ServiceDetailScreen(slug: slug)
+  /// - `/dashboard?tab=locker` and `/locker` -> dashboard Locker tab (tab index 2)
+  /// - `/opportunities` -> OpportunitiesScreen
+  /// - `/about` -> AboutScreen
+  /// - `/jonobondhu` -> ensure chat is open (noop)
+  /// - safely ignores unknown URLs
+  static void handleNavCardTap(BuildContext context, String url) {
+    final navContext =
+        JonobondhuChatOverlay.navigatorKey.currentContext ?? context;
+
+    final trimmed = url.trim();
+    if (trimmed.isEmpty) return;
+
+    final uri = Uri.tryParse(trimmed);
+    final path = uri?.path.toLowerCase() ?? trimmed.toLowerCase();
+
+    // 1. /services/<slug>
+    if (path.startsWith('/services/')) {
+      final slug = path.substring('/services/'.length).trim();
+      if (slug.isNotEmpty) {
+        if (_JonobondhuChatOverlayState._activeState?._isChatOpen ?? false) {
+          try {
+            Navigator.of(navContext, rootNavigator: true).pop();
+          } catch (_) {}
+        }
+        Navigator.of(navContext, rootNavigator: true).push(
+          MaterialPageRoute(builder: (_) => ServiceDetailScreen(slug: slug)),
+        );
+        return;
+      }
+    }
+
+    // 2. /dashboard?tab=locker or /locker
+    final isLocker = path == '/locker' ||
+        (path == '/dashboard' && uri?.queryParameters['tab'] == 'locker');
+    if (isLocker) {
+      if (_JonobondhuChatOverlayState._activeState?._isChatOpen ?? false) {
+        try {
+          Navigator.of(navContext, rootNavigator: true).pop();
+        } catch (_) {}
+      }
+      JonobondhuChatOverlay.globalNavigateTab?.call(2);
+      return;
+    }
+
+    // 3. /opportunities
+    if (path == '/opportunities') {
+      if (_JonobondhuChatOverlayState._activeState?._isChatOpen ?? false) {
+        try {
+          Navigator.of(navContext, rootNavigator: true).pop();
+        } catch (_) {}
+      }
+      Navigator.of(navContext, rootNavigator: true).push(
+        MaterialPageRoute(builder: (_) => const OpportunitiesScreen()),
+      );
+      return;
+    }
+
+    // 4. /about
+    if (path == '/about') {
+      if (_JonobondhuChatOverlayState._activeState?._isChatOpen ?? false) {
+        try {
+          Navigator.of(navContext, rootNavigator: true).pop();
+        } catch (_) {}
+      }
+      Navigator.of(navContext, rootNavigator: true).push(
+        MaterialPageRoute(builder: (_) => const AboutScreen()),
+      );
+      return;
+    }
+
+    // 5. /jonobondhu -> keep or ensure chat open
+    if (path == '/jonobondhu') {
+      if (!(_JonobondhuChatOverlayState._activeState?._isChatOpen ?? false)) {
+        JonobondhuChatOverlay.openChat(navContext);
+      }
+      return;
+    }
+
+    // Unknown URL: safely ignore
+    debugPrint('handleNavCardTap: Ignored unknown or unhandled URL: $url');
   }
 
   @override
@@ -301,12 +424,141 @@ class _JonobondhuChatOverlayState extends State<JonobondhuChatOverlay> {
     );
   }
 
+  /// Renders a tappable navigation card returned by server POST /api/chat/jonobondhu
+  static Widget _buildNavCardWidget(
+    BuildContext context,
+    Map<String, dynamic> navCard, {
+    required bool isBn,
+  }) {
+    final title = (isBn
+                ? (navCard['titleBn'] ?? navCard['title'])
+                : (navCard['titleEn'] ?? navCard['title']))
+            ?.toString() ??
+        '';
+    final breadcrumb = (isBn
+            ? (navCard['breadcrumbBn'] ?? navCard['breadcrumb'])
+            : (navCard['breadcrumbEn'] ?? navCard['breadcrumb']))
+        ?.toString();
+    final url = navCard['url']?.toString() ?? '';
+
+    if (title.isEmpty && url.isEmpty) {
+      return const SizedBox.shrink();
+    }
+
+    return Container(
+      decoration: BoxDecoration(
+        color: const Color(0xFFF0FAF5),
+        borderRadius: BorderRadius.zero,
+        border: Border.all(color: AppColors.primaryGreen, width: 1.5),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            color: AppColors.primaryGreen,
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Row(
+                  children: [
+                    const Icon(Icons.navigation_outlined,
+                        size: 14, color: Color(0xFFFDE68A)),
+                    const SizedBox(width: 4),
+                    Text(
+                      isBn ? 'প্রস্তাবিত সেবা পেজ' : 'Recommended Page',
+                      style: GoogleFonts.notoSansBengali(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w700,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ],
+                ),
+                Text(
+                  isBn ? 'সরাসরি প্রবেশ' : 'Direct Access',
+                  style: GoogleFonts.notoSansBengali(
+                    fontSize: 9.5,
+                    fontWeight: FontWeight.w600,
+                    color: const Color(0xFFA7F3D0),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.all(10),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (breadcrumb != null && breadcrumb.isNotEmpty) ...[
+                  Text(
+                    breadcrumb,
+                    style: GoogleFonts.notoSansBengali(
+                      fontSize: 10.5,
+                      color: AppColors.textMuted,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                  const SizedBox(height: 3),
+                ],
+                Text(
+                  title.isNotEmpty ? title : url,
+                  style: GoogleFonts.notoSansBengali(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.textPrimary,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                InkWell(
+                  onTap: () =>
+                      JonobondhuChatOverlay.handleNavCardTap(context, url),
+                  child: Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.zero,
+                      border:
+                          Border.all(color: AppColors.primaryGreen, width: 1),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(
+                          Icons.open_in_new,
+                          size: 13,
+                          color: AppColors.primaryGreen,
+                        ),
+                        const SizedBox(width: 6),
+                        Text(
+                          isBn ? 'পেজ খুলুন' : 'Open Page',
+                          style: GoogleFonts.notoSansBengali(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.primaryGreen,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   static Widget buildAiMessageContent(
     BuildContext context,
     String rawText,
     String time, {
     String? msgId,
     bool isBn = true,
+    Map<String, dynamic>? navCard,
   }) {
     final regExp = RegExp(r'\[ACTION:([^:\]]+):([^:\]]+):([^\]]+)\]');
     final match = regExp.firstMatch(rawText);
@@ -334,7 +586,10 @@ class _JonobondhuChatOverlayState extends State<JonobondhuChatOverlay> {
             height: 1.5,
           ),
         ),
-        if (actionType != null &&
+        if (navCard != null) ...[
+          const SizedBox(height: 10),
+          _buildNavCardWidget(context, navCard, isBn: isBn),
+        ] else if (actionType != null &&
             actionTarget != null &&
             actionLabel != null) ...[
           const SizedBox(height: 10),
@@ -397,8 +652,8 @@ class _JonobondhuChatOverlayState extends State<JonobondhuChatOverlay> {
                       decoration: BoxDecoration(
                         color: Colors.white,
                         borderRadius: BorderRadius.zero,
-                        border: Border.all(
-                            color: AppColors.primaryGreen, width: 1),
+                        border:
+                            Border.all(color: AppColors.primaryGreen, width: 1),
                       ),
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
@@ -477,9 +732,7 @@ class _JonobondhuChatOverlayState extends State<JonobondhuChatOverlay> {
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           Icon(
-                            isSpeakingThis
-                                ? Icons.volume_off
-                                : Icons.volume_up,
+                            isSpeakingThis ? Icons.volume_off : Icons.volume_up,
                             size: 13,
                             color: isSpeakingThis
                                 ? const Color(0xFFC8102E)
@@ -771,7 +1024,7 @@ class _JonobondhuChatOverlayState extends State<JonobondhuChatOverlay> {
         .toList();
 
     try {
-      final reply = await AgentService.getReply(
+      final aiResult = await AgentService.getReply(
         prompt: text,
         isBn: isBn,
         history: history,
@@ -782,7 +1035,8 @@ class _JonobondhuChatOverlayState extends State<JonobondhuChatOverlay> {
       final aiMsg = ChatMessage(
         id: 'ai-${DateTime.now().millisecondsSinceEpoch}',
         isUser: false,
-        text: reply,
+        text: aiResult.reply,
+        navCard: aiResult.navCard,
         time: _currentTimeString(isBn),
       );
 
@@ -840,8 +1094,7 @@ class _JonobondhuChatOverlayState extends State<JonobondhuChatOverlay> {
       try {
         final picker = ImagePicker();
         final XFile? image = await picker.pickImage(
-          source:
-              option == 'camera' ? ImageSource.camera : ImageSource.gallery,
+          source: option == 'camera' ? ImageSource.camera : ImageSource.gallery,
           imageQuality: 90,
         );
 
@@ -949,8 +1202,11 @@ class _JonobondhuChatOverlayState extends State<JonobondhuChatOverlay> {
             ));
             setModalState(() {});
             String reply;
+            Map<String, dynamic>? navCard;
             try {
-              reply = await AgentService.getReply(prompt: q, isBn: isBn);
+              final aiRes = await AgentService.getReply(prompt: q, isBn: isBn);
+              reply = aiRes.reply;
+              navCard = aiRes.navCard;
             } catch (_) {
               reply = AgentService.getLocalFallbackReply(q, isBn);
             }
@@ -958,6 +1214,7 @@ class _JonobondhuChatOverlayState extends State<JonobondhuChatOverlay> {
               id: 'a-${DateTime.now().millisecondsSinceEpoch}',
               isUser: false,
               text: reply,
+              navCard: navCard,
               time: _currentTimeString(isBn),
             ));
             busy = false;
@@ -997,8 +1254,7 @@ class _JonobondhuChatOverlayState extends State<JonobondhuChatOverlay> {
                                 color: Colors.white,
                                 shape: BoxShape.circle,
                                 border: Border.all(
-                                    color: AppColors.primaryGreen,
-                                    width: 1.5),
+                                    color: AppColors.primaryGreen, width: 1.5),
                               ),
                               padding: const EdgeInsets.all(2),
                               child: ClipOval(
@@ -1048,8 +1304,7 @@ class _JonobondhuChatOverlayState extends State<JonobondhuChatOverlay> {
                                   : Colors.white,
                               border: m.isUser
                                   ? Border.all(
-                                      color: const Color(0xFF004D38),
-                                      width: 1)
+                                      color: const Color(0xFF004D38), width: 1)
                                   : const Border(
                                       left: BorderSide(
                                           color: AppColors.primaryGreen,
@@ -1074,6 +1329,7 @@ class _JonobondhuChatOverlayState extends State<JonobondhuChatOverlay> {
                                     m.text,
                                     m.time,
                                     isBn: isBn,
+                                    navCard: m.navCard,
                                   ),
                           ),
                         );
@@ -1081,8 +1337,8 @@ class _JonobondhuChatOverlayState extends State<JonobondhuChatOverlay> {
                     ),
                   ),
                   Container(
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 10, vertical: 8),
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
                     decoration: const BoxDecoration(
                       color: AppColors.bgSurface,
                       border: Border(
@@ -1103,8 +1359,8 @@ class _JonobondhuChatOverlayState extends State<JonobondhuChatOverlay> {
                                   const EdgeInsets.symmetric(horizontal: 12),
                               child: TextField(
                                 controller: controller,
-                                style: GoogleFonts.notoSansBengali(
-                                    fontSize: 13),
+                                style:
+                                    GoogleFonts.notoSansBengali(fontSize: 13),
                                 onSubmitted: (_) => send(),
                                 decoration: InputDecoration(
                                   hintText: isBn
@@ -1118,8 +1374,8 @@ class _JonobondhuChatOverlayState extends State<JonobondhuChatOverlay> {
                                   border: InputBorder.none,
                                   enabledBorder: InputBorder.none,
                                   focusedBorder: InputBorder.none,
-                                  contentPadding: const EdgeInsets.symmetric(
-                                      vertical: 10),
+                                  contentPadding:
+                                      const EdgeInsets.symmetric(vertical: 10),
                                 ),
                               ),
                             ),
@@ -1294,8 +1550,7 @@ class _JonobondhuChatOverlayState extends State<JonobondhuChatOverlay> {
                               decoration: BoxDecoration(
                                 color: AppColors.lightGreen50,
                                 border: Border.all(
-                                    color: AppColors.primaryGreen,
-                                    width: 0.5),
+                                    color: AppColors.primaryGreen, width: 0.5),
                               ),
                               child: Text(
                                 'AI ACTIVE',
@@ -1492,8 +1747,8 @@ class _JonobondhuChatOverlayState extends State<JonobondhuChatOverlay> {
                 onTap: () => _sendMessage(prompt),
                 child: Container(
                   width: double.infinity,
-                  padding: const EdgeInsets.symmetric(
-                      horizontal: 12, vertical: 9),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
                   decoration: BoxDecoration(
                     color: Colors.white,
                     border: Border.all(color: AppColors.border),
@@ -1517,8 +1772,7 @@ class _JonobondhuChatOverlayState extends State<JonobondhuChatOverlay> {
               _refreshUi();
             },
             child: Container(
-              padding:
-                  const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
               color: AppColors.primaryGreen,
               child: Text(
                 isBn ? 'চ্যাট শুরু করুন' : 'Start chat',
@@ -1592,8 +1846,8 @@ class _JonobondhuChatOverlayState extends State<JonobondhuChatOverlay> {
                     decoration: BoxDecoration(
                       color: AppColors.primaryGreen,
                       borderRadius: BorderRadius.zero,
-                      border: Border.all(
-                          color: const Color(0xFF004D38), width: 1),
+                      border:
+                          Border.all(color: const Color(0xFF004D38), width: 1),
                     ),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.end,
@@ -1673,6 +1927,7 @@ class _JonobondhuChatOverlayState extends State<JonobondhuChatOverlay> {
                           msg.time,
                           msgId: msg.id,
                           isBn: isBn,
+                          navCard: msg.navCard,
                         ),
                       ),
                     ),
@@ -1694,8 +1949,8 @@ class _JonobondhuChatOverlayState extends State<JonobondhuChatOverlay> {
                 child: InkWell(
                   onTap: () => _sendMessage(prompt),
                   child: Container(
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 14, vertical: 7),
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
                     decoration: BoxDecoration(
                       color: Colors.white,
                       borderRadius: BorderRadius.zero,
@@ -1822,8 +2077,7 @@ class _JonobondhuChatOverlayState extends State<JonobondhuChatOverlay> {
               children: [
                 // (+) অ্যাটাচমেন্ট মেনু
                 PopupMenuButton<String>(
-                  tooltip:
-                      isBn ? 'ফাইল ও ছবি আপলোড' : 'Attach file or image',
+                  tooltip: isBn ? 'ফাইল ও ছবি আপলোড' : 'Attach file or image',
                   offset: const Offset(0, -180),
                   color: Colors.white,
                   elevation: 6,
@@ -1857,9 +2111,7 @@ class _JonobondhuChatOverlayState extends State<JonobondhuChatOverlay> {
                     _attachItem(
                       value: 'file',
                       icon: Icons.attach_file_rounded,
-                      title: isBn
-                          ? 'ফাইল / পিডিএফ আপলোড'
-                          : 'Upload File / PDF',
+                      title: isBn ? 'ফাইল / পিডিএফ আপলোড' : 'Upload File / PDF',
                       subtitle: isBn
                           ? 'অন্যান্য দলিল ও ডকুমেন্ট'
                           : 'Other official documents',
@@ -2132,14 +2384,17 @@ class _AutonomousTransitHUDDialogState
     } else if (widget.type == 'screen') {
       final target = widget.target.toLowerCase();
       if (target == 'opportunities') {
-        nav.push(MaterialPageRoute(builder: (_) => const OpportunitiesScreen()));
+        nav.push(
+            MaterialPageRoute(builder: (_) => const OpportunitiesScreen()));
       } else if (target == 'about') {
         nav.push(MaterialPageRoute(builder: (_) => const AboutScreen()));
       }
     } else if (widget.type == 'service') {
-      nav.push(MaterialPageRoute(builder: (_) => ServiceDetailScreen(slug: widget.target)));
+      nav.push(MaterialPageRoute(
+          builder: (_) => ServiceDetailScreen(slug: widget.target)));
     } else {
-      nav.push(MaterialPageRoute(builder: (_) => ServiceDetailScreen(slug: widget.target)));
+      nav.push(MaterialPageRoute(
+          builder: (_) => ServiceDetailScreen(slug: widget.target)));
     }
   }
 

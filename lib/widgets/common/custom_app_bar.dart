@@ -262,17 +262,17 @@ class CustomAppBar extends StatelessWidget implements PreferredSizeWidget {
                                         builder: (_) => const RegisterScreen()),
                                   );
                                 },
+                                style: OutlinedButton.styleFrom(
+                                  padding:
+                                      const EdgeInsets.symmetric(vertical: 12),
+                                  shape: const RoundedRectangleBorder(),
+                                ),
                                 child: Text(
                                   isBn ? 'নতুন অ্যাকাউন্ট খুলুন' : 'Create Account',
                                   style: GoogleFonts.notoSansBengali(
                                     fontWeight: FontWeight.w700,
                                     color: AppColors.primaryGreen,
                                   ),
-                                ),
-                                style: OutlinedButton.styleFrom(
-                                  padding:
-                                      const EdgeInsets.symmetric(vertical: 12),
-                                  shape: const RoundedRectangleBorder(),
                                 ),
                               ),
                             ),

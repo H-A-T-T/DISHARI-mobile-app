@@ -252,7 +252,9 @@ class N8nService {
     return normalized;
   }
 
-  /// Checks if extracted data contains meaningful fields for the given document type
+  /// Checks if extracted data contains meaningful fields for the given document type.
+  /// Relaxed: any of name, id number, dob, roll, reg, passNo counts as meaningful data.
+  /// Logs which fields were found (debugPrint only, no personal data in logs).
   static bool _hasMeaningfulData(Map<String, dynamic> data, String? expectedDocType) {
     final id = data['id_number']?.toString().trim();
     final nameBn = data['full_name_bn']?.toString().trim();
@@ -270,39 +272,26 @@ class N8nService {
     final accNo = data['account_number']?.toString().trim();
     final billAmt = data['bill_amount']?.toString().trim();
 
-    if (expectedDocType == 'passport' || (passNo != null && passNo.isNotEmpty) || (mrz1 != null && mrz1.isNotEmpty)) {
-      return (passNo != null && passNo.isNotEmpty) || (mrz1 != null && mrz1.isNotEmpty) || (nameEn != null && nameEn.isNotEmpty);
-    }
-    if (expectedDocType == 'utility_bill' || (accNo != null && accNo.isNotEmpty) || (billAmt != null && billAmt.isNotEmpty)) {
-      return (accNo != null && accNo.isNotEmpty) || (billAmt != null && billAmt.isNotEmpty) || (addr != null && addr.isNotEmpty);
-    }
-    if (expectedDocType == 'driving_license' || (licNo != null && licNo.isNotEmpty)) {
-      return (licNo != null && licNo.isNotEmpty) || (nameEn != null && nameEn.isNotEmpty) || (nameBn != null && nameBn.isNotEmpty);
-    }
-    if (expectedDocType == 'nid_back' ||
-        (addr != null && addr.isNotEmpty) ||
-        (issue != null && issue.isNotEmpty)) {
-      return (addr != null && addr.isNotEmpty) ||
-          (blood != null && blood.isNotEmpty) ||
-          (issue != null && issue.isNotEmpty);
-    }
-    if (expectedDocType == 'educational_transcript' || (roll != null && roll.isNotEmpty)) {
-      return (roll != null && roll.isNotEmpty) ||
-          (reg != null && reg.isNotEmpty) ||
-          (nameBn != null && nameBn.isNotEmpty) ||
-          (nameEn != null && nameEn.isNotEmpty);
-    }
-    if (expectedDocType == 'trade_license' || (bName != null && bName.isNotEmpty)) {
-      return (bName != null && bName.isNotEmpty) || (id != null && id.isNotEmpty);
-    }
-    return (id != null && id.isNotEmpty) ||
-        (nameBn != null && nameBn.isNotEmpty) ||
-        (nameEn != null && nameEn.isNotEmpty) ||
-        (addr != null && addr.isNotEmpty) ||
-        (dob != null && dob.isNotEmpty) ||
-        (blood != null && blood.isNotEmpty) ||
-        (roll != null && roll.isNotEmpty) ||
-        (passNo != null && passNo.isNotEmpty);
+    final foundFields = <String>[];
+    if (id != null && id.isNotEmpty) foundFields.add('id_number');
+    if (nameBn != null && nameBn.isNotEmpty) foundFields.add('full_name_bn');
+    if (nameEn != null && nameEn.isNotEmpty) foundFields.add('full_name_en');
+    if (dob != null && dob.isNotEmpty) foundFields.add('dob');
+    if (roll != null && roll.isNotEmpty) foundFields.add('roll');
+    if (reg != null && reg.isNotEmpty) foundFields.add('reg_no');
+    if (passNo != null && passNo.isNotEmpty) foundFields.add('passport_number');
+    if (licNo != null && licNo.isNotEmpty) foundFields.add('license_number');
+    if (accNo != null && accNo.isNotEmpty) foundFields.add('account_number');
+    if (billAmt != null && billAmt.isNotEmpty) foundFields.add('bill_amount');
+    if (bName != null && bName.isNotEmpty) foundFields.add('business_name');
+    if (addr != null && addr.isNotEmpty) foundFields.add('address');
+    if (blood != null && blood.isNotEmpty) foundFields.add('blood_group');
+    if (issue != null && issue.isNotEmpty) foundFields.add('issue_date');
+    if (mrz1 != null && mrz1.isNotEmpty) foundFields.add('mrz_line1');
+
+    debugPrint('N8nService: OCR extracted fields detected: $foundFields (count: ${foundFields.length})');
+
+    return foundFields.isNotEmpty;
   }
 
   /// Sends the image to backend OCR (/api/documents/scan-ocr).
@@ -334,7 +323,10 @@ class N8nService {
         fileName: fileName,
       );
 
-      if (ocrResult.success && ocrResult.document.isNotEmpty) {
+      final src = ocrResult.source?.toLowerCase() ?? '';
+      final isSkeleton = src.contains('skeleton') || src.contains('document_skeleton');
+
+      if (ocrResult.success && ocrResult.document.isNotEmpty && !isSkeleton) {
         final normalized = normalizeDocumentData(ocrResult.document);
         if (_hasMeaningfulData(normalized, docType)) {
           return {
@@ -343,6 +335,15 @@ class N8nService {
             'source': ocrResult.source ?? 'backend_ocr',
           };
         }
+      } else if (isSkeleton) {
+        final normalized = normalizeDocumentData(ocrResult.document);
+        return {
+          'success': false,
+          'isSkeleton': true,
+          'data': normalized,
+          'source': ocrResult.source ?? 'client_document_skeleton',
+          'error': 'স্বয়ংক্রিয়ভাবে তথ্য শনাক্ত করা যায়নি। অনুগ্রহ করে নিচের তথ্যগুলো পর্যালোচনা করে নিজেই পূরণ করুন।',
+        };
       }
     } catch (e) {
       debugPrint('N8nService: Backend OCR error: $e');

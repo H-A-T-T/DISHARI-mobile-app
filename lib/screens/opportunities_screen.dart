@@ -21,6 +21,7 @@ class OpportunitiesScreen extends StatefulWidget {
 
 class _OpportunitiesScreenState extends State<OpportunitiesScreen> {
   String _selectedOccupation = 'all';
+  String _selectedAge = 'all';
   String _selectedDivision = 'all';
   String _selectedEdu = 'all';
   final TextEditingController _searchController = TextEditingController();
@@ -35,6 +36,7 @@ class _OpportunitiesScreenState extends State<OpportunitiesScreen> {
   void _resetFilters() {
     setState(() {
       _selectedOccupation = 'all';
+      _selectedAge = 'all';
       _selectedDivision = 'all';
       _selectedEdu = 'all';
       _searchController.clear();
@@ -65,6 +67,10 @@ class _OpportunitiesScreenState extends State<OpportunitiesScreen> {
 
       if (_selectedOccupation != 'all') {
         if (!item.targetOccupations.contains(_selectedOccupation)) return false;
+      }
+
+      if (_selectedAge != 'all') {
+        if (!item.matchesAge(_selectedAge)) return false;
       }
 
       if (_selectedDivision != 'all') {
@@ -295,6 +301,90 @@ class _OpportunitiesScreenState extends State<OpportunitiesScreen> {
                           DropdownMenuItem(
                               value: 'ethnic',
                               child: Text(isBn ? 'ক্ষুদ্র নৃগোষ্ঠী' : 'Ethnic Minority')),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+
+                  // Age Filter
+                  Text(
+                    isBn ? 'বয়স সীমা' : 'Age Bracket',
+                    style: GoogleFonts.notoSansBengali(
+                      fontSize: 10,
+                      fontWeight: FontWeight.w600,
+                      color: AppColors.textSecondary,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    decoration: BoxDecoration(
+                      color: AppColors.bgMuted,
+                      border: Border.all(color: AppColors.border),
+                    ),
+                    child: DropdownButtonHideUnderline(
+                      child: DropdownButton<String>(
+                        value: _selectedAge,
+                        isExpanded: true,
+                        style: GoogleFonts.notoSansBengali(
+                          fontSize: 12,
+                          color: AppColors.textPrimary,
+                          fontWeight: FontWeight.w600,
+                        ),
+                        onChanged: (val) {
+                          if (val != null) setState(() => _selectedAge = val);
+                        },
+                        items: OpportunityItem.ageFilterOptions.map((opt) {
+                          return DropdownMenuItem(
+                            value: opt['id'],
+                            child: Text(isBn ? opt['labelBn']! : opt['labelEn']!),
+                          );
+                        }).toList(),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+
+                  // Education Filter
+                  Text(
+                    isBn ? 'শিক্ষাগত যোগ্যতা' : 'Education Level',
+                    style: GoogleFonts.notoSansBengali(
+                      fontSize: 10,
+                      fontWeight: FontWeight.w600,
+                      color: AppColors.textSecondary,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    decoration: BoxDecoration(
+                      color: AppColors.bgMuted,
+                      border: Border.all(color: AppColors.border),
+                    ),
+                    child: DropdownButtonHideUnderline(
+                      child: DropdownButton<String>(
+                        value: _selectedEdu,
+                        isExpanded: true,
+                        style: GoogleFonts.notoSansBengali(
+                          fontSize: 12,
+                          color: AppColors.textPrimary,
+                          fontWeight: FontWeight.w600,
+                        ),
+                        onChanged: (val) {
+                          if (val != null) setState(() => _selectedEdu = val);
+                        },
+                        items: [
+                          DropdownMenuItem(
+                              value: 'all', child: Text(isBn ? 'যেকোনো যোগ্যতা' : 'Any Education')),
+                          DropdownMenuItem(
+                              value: 'degree', child: Text(isBn ? 'স্নাতক / ডিগ্রী পাস' : 'Degree / Graduate')),
+                          DropdownMenuItem(
+                              value: 'hsc', child: Text(isBn ? 'উচ্চ মাধ্যমিক (HSC)' : 'Higher Secondary (HSC)')),
+                          DropdownMenuItem(
+                              value: 'ssc', child: Text(isBn ? 'মাধ্যমিক (SSC)' : 'Secondary (SSC)')),
+                          DropdownMenuItem(
+                              value: 'none', child: Text(isBn ? 'প্রাতিষ্ঠানিক সনদ নেই' : 'No Formal Certificate')),
                         ],
                       ),
                     ),

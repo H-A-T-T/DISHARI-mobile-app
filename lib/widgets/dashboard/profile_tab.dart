@@ -17,9 +17,10 @@ class ProfileTab extends StatefulWidget {
 class _ProfileTabState extends State<ProfileTab> {
   late TextEditingController _nameController;
   late TextEditingController _emailController;
-  String _selectedDistrict = 'ঢাকা (Dhaka)';
+  late String _selectedDistrict;
   bool _savedSuccess = false;
 
+  // 8 administrative divisions of Bangladesh matching web ProfileSettings
   final List<String> _districts = [
     'ঢাকা (Dhaka)',
     'চট্টগ্রাম (Chattogram)',
@@ -29,10 +30,6 @@ class _ProfileTabState extends State<ProfileTab> {
     'সিলেট (Sylhet)',
     'রংপুর (Rangpur)',
     'ময়মনসিংহ (Mymensingh)',
-    'নেত্রকোনা (Netrokona)',
-    'বগুড়া (Bogra)',
-    'কুড়িগ্রাম (Kurigram)',
-    'কুমিল্লা (Cumilla)',
   ];
 
   @override
@@ -41,6 +38,12 @@ class _ProfileTabState extends State<ProfileTab> {
     final auth = Provider.of<AuthProvider>(context, listen: false);
     _nameController = TextEditingController(text: auth.user?.fullName ?? '');
     _emailController = TextEditingController(text: auth.user?.email ?? '');
+    final currentDistrict = auth.user?.district;
+    if (currentDistrict != null && _districts.contains(currentDistrict)) {
+      _selectedDistrict = currentDistrict;
+    } else {
+      _selectedDistrict = _districts.first;
+    }
   }
 
   @override
@@ -55,6 +58,7 @@ class _ProfileTabState extends State<ProfileTab> {
     await auth.updateProfile(
       fullName: _nameController.text.trim(),
       email: _emailController.text.trim().isNotEmpty ? _emailController.text.trim() : null,
+      district: _selectedDistrict,
     );
 
     setState(() => _savedSuccess = true);
@@ -199,11 +203,11 @@ class _ProfileTabState extends State<ProfileTab> {
 
                 // Phone (read only)
                 Text(
-                  isBn ? 'মোবাইল নম্বর' : 'Phone Number',
+                  isBn ? 'মোবাইল নম্বর (অপরিবর্তনযোগ্য)' : 'Phone Number (Immutable)',
                   style: GoogleFonts.notoSansBengali(
                     fontSize: 11,
                     fontWeight: FontWeight.w700,
-                    color: AppColors.textSecondary,
+                    color: AppColors.textMuted,
                   ),
                 ),
                 const SizedBox(height: 4),
@@ -215,15 +219,38 @@ class _ProfileTabState extends State<ProfileTab> {
                     user?.phone.isNotEmpty == true ? user!.phone : '+8801712345678',
                     style: GoogleFonts.plusJakartaSans(
                       fontSize: 13,
+                      fontWeight: FontWeight.w600,
                       color: AppColors.textSecondary,
                     ),
                   ),
                 ),
                 const SizedBox(height: 14),
 
-                // District
+                // Email Address (editable)
                 Text(
-                  isBn ? 'বিভাগ / জেলা' : 'Division / District',
+                  isBn ? 'ইমেইল ঠিকানা' : 'Email Address',
+                  style: GoogleFonts.notoSansBengali(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.textSecondary,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                TextField(
+                  controller: _emailController,
+                  keyboardType: TextInputType.emailAddress,
+                  style: GoogleFonts.plusJakartaSans(fontSize: 13, fontWeight: FontWeight.w600),
+                  decoration: InputDecoration(
+                    isDense: true,
+                    hintText: isBn ? 'ইমেইল লিখুন' : 'Enter email address',
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                  ),
+                ),
+                const SizedBox(height: 14),
+
+                // District / Division Dropdown
+                Text(
+                  isBn ? 'বিভাগ / অঞ্চল' : 'Division / Region',
                   style: GoogleFonts.notoSansBengali(
                     fontSize: 11,
                     fontWeight: FontWeight.w700,
@@ -246,6 +273,35 @@ class _ProfileTabState extends State<ProfileTab> {
                   onChanged: (val) {
                     if (val != null) setState(() => _selectedDistrict = val);
                   },
+                ),
+                const SizedBox(height: 14),
+
+                // Small hint explaining local-only storage due to lack of server profile endpoint
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFF9FAFB),
+                    border: Border.all(color: AppColors.border),
+                  ),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Icon(Icons.info_outline, size: 14, color: AppColors.textMuted),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          isBn
+                              ? 'উল্লেখ্য: সার্ভারে সরাসরি প্রোফাইল আপডেট এন্ডপয়েন্ট না থাকায় পরিবর্তিত তথ্য আপনার ডিভাইসের সুরক্ষিত লোকাল স্টোরেজে সংরক্ষিত থাকে।'
+                              : 'Note: Profile updates are stored securely in local device storage (client-side persistence).',
+                          style: GoogleFonts.notoSansBengali(
+                            fontSize: 10,
+                            color: AppColors.textMuted,
+                            height: 1.4,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
                 const SizedBox(height: 18),
 

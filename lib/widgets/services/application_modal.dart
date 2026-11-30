@@ -95,10 +95,13 @@ class _ApplicationModalState extends State<ApplicationModal> {
 
     try {
       await Future.delayed(const Duration(milliseconds: 600));
-      if (mounted) setState(() => _botStep = 2); // Autofilling form fields...
+      if (mounted) {
+        setState(() => _botStep = 2); // Autofilling form fields...
+      }
       await Future.delayed(const Duration(milliseconds: 600));
-      if (mounted)
+      if (mounted) {
         setState(() => _botStep = 3); // Encrypting & attaching documents...
+      }
 
       final user = auth.user;
       final docs = dashboard.documents;

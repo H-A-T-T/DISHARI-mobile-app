@@ -6,11 +6,53 @@ import '../models/application.dart';
 
 class StorageService {
   static const String keyUser = 'dishari_user';
+  static const String keyAuthToken = 'dishari_auth_token';
   static const String keyLoggedIn = 'dishari_logged_in';
   static const String keyLanguage = 'dishari_language';
   static const String keyCachedDocs = 'dishari_cached_docs';
   static const String keyCachedApps = 'dishari_cached_apps';
   static const String keyReadNotifs = 'dishari_read_notifs';
+  static const String keyChatMessages = 'dishari_chat_messages';
+
+  static Future<void> saveAuthToken(String token) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(keyAuthToken, token);
+  }
+
+  static Future<String?> getAuthToken() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getString(keyAuthToken);
+  }
+
+  static Future<void> clearAuthToken() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(keyAuthToken);
+  }
+
+  static Future<void> saveChatMessages(List<Map<String, dynamic>> messages) async {
+    final prefs = await SharedPreferences.getInstance();
+    final toSave = messages.length > 50 ? messages.sublist(messages.length - 50) : messages;
+    await prefs.setString(keyChatMessages, jsonEncode(toSave));
+  }
+
+  static Future<List<Map<String, dynamic>>> getChatMessages() async {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(keyChatMessages);
+    if (raw != null) {
+      try {
+        final List decoded = jsonDecode(raw);
+        return decoded.map((e) => Map<String, dynamic>.from(e)).toList();
+      } catch (_) {
+        return [];
+      }
+    }
+    return [];
+  }
+
+  static Future<void> clearChatMessages() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(keyChatMessages);
+  }
 
   static Future<void> saveUser(UserProfile user) async {
     final prefs = await SharedPreferences.getInstance();
@@ -35,9 +77,11 @@ class StorageService {
   static Future<void> clearUser() async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(keyUser);
+    await prefs.remove(keyAuthToken);
     await prefs.setBool(keyLoggedIn, false);
     await prefs.remove(keyCachedDocs);
     await prefs.remove(keyCachedApps);
+    await prefs.remove(keyChatMessages);
   }
 
   static Future<void> saveLanguage(String lang) async {

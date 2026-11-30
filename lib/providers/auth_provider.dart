@@ -111,9 +111,21 @@ class AuthProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> updateProfile({required String fullName, String? email}) async {
+  Future<void> updateProfile({
+    required String fullName,
+    String? email,
+    String? district,
+    String? nid,
+    String? occupation,
+  }) async {
     if (_user != null) {
-      final updated = _user!.copyWith(fullName: fullName, email: email);
+      final updated = _user!.copyWith(
+        fullName: fullName,
+        email: email,
+        district: district,
+        nid: nid,
+        occupation: occupation,
+      );
       await StorageService.saveUser(updated);
       _user = updated;
       notifyListeners();
