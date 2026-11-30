@@ -5,7 +5,7 @@ import 'package:mobileapp/services/n8n_service.dart';
 void main() {
   group('PART 1: AI Chatbot Intelligence & Relevance Tests', () {
     test('Question 1: Passport Requirements', () {
-      final q = 'বাংলাদেশের পাসপোর্ট করতে কী কী লাগে?';
+      const q = 'বাংলাদেশের পাসপোর্ট করতে কী কী লাগে?';
       final reply = AgentService.getLocalFallbackReply(q, true);
 
       expect(reply, isNotEmpty);
@@ -17,7 +17,7 @@ void main() {
     });
 
     test('Question 2: Youth Training & Unemployed Loans', () {
-      final q = 'দ্বিতীয় পাস বেকারদের সরকারি যুব প্রশিক্ষণ ও ঋণ কীভাবে পাব?';
+      const q = 'দ্বিতীয় পাস বেকারদের সরকারি যুব প্রশিক্ষণ ও ঋণ কীভাবে পাব?';
       final reply = AgentService.getLocalFallbackReply(q, true);
 
       expect(reply, isNotEmpty);
@@ -29,7 +29,7 @@ void main() {
     });
 
     test('Question 3: Birth Certificate (English)', () {
-      final q = 'How can I register a birth certificate?';
+      const q = 'How can I register a birth certificate?';
       final reply = AgentService.getLocalFallbackReply(q, false);
 
       expect(reply, isNotEmpty);
@@ -40,7 +40,7 @@ void main() {
     });
 
     test('Question 4: Driving License Duration', () {
-      final q = 'ড্রাইভিং লাইসেন্স করতে কতদিন লাগে?';
+      const q = 'ড্রাইভিং লাইসেন্স করতে কতদিন লাগে?';
       final reply = AgentService.getLocalFallbackReply(q, true);
 
       expect(reply, isNotEmpty);
@@ -52,7 +52,7 @@ void main() {
     });
 
     test('Question 5: Computer Science - DFA vs NFA Difference', () {
-      final q = 'আমাকে DFA এবং NFA এর পার্থক্য বুঝিয়ে দাও।';
+      const q = 'আমাকে DFA এবং NFA এর পার্থক্য বুঝিয়ে দাও।';
       final reply = AgentService.getLocalFallbackReply(q, true);
 
       expect(reply, isNotEmpty);
@@ -73,7 +73,7 @@ void main() {
         ),
       ];
 
-      final q = 'আগের প্রশ্নের দ্বিতীয় বিষয়টি বিস্তারিত বলো।';
+      const q = 'আগের প্রশ্নের দ্বিতীয় বিষয়টি বিস্তারিত বলো।';
       final reply = AgentService.getLocalFallbackReply(q, true, history: history);
 
       expect(reply, isNotEmpty);

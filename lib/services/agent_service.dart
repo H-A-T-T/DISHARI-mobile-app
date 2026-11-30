@@ -133,7 +133,7 @@ Core Principles:
     return getLocalFallbackReply(cleanPrompt, isBn, history: history);
   }
 
-  /// Analyzes a citizen document or photo directly using Gemini Vision, n8n, or smart civic fallback.
+  /// Analyzes a citizen document using Backend Universal OCR (/api/documents/scan-ocr).
   /// Generates a comprehensive conversational response pointing out document identification,
   /// extracted citizen details, potential problems or mismatches, and actionable civic next steps.
   static Future<String> analyzeImage({
@@ -141,136 +141,19 @@ Core Principles:
     String? userPrompt,
     required bool isBn,
   }) async {
-    // 1. Try Gemini Vision directly if GEMINI_API_KEY is available
-    if (EnvConfig.geminiApiKey.isNotEmpty) {
-      try {
-        final geminiReply = await _callGeminiVision(
-          apiKey: EnvConfig.geminiApiKey,
-          imageFile: imageFile,
-          userPrompt: userPrompt,
-          isBn: isBn,
-        );
-        if (geminiReply != null && geminiReply.trim().isNotEmpty) {
-          return geminiReply.trim();
-        }
-      } catch (e) {
-        debugPrint('AgentService: Gemini Vision analysis error: $e');
-      }
-    }
-
-    // 2. Try n8n workflow extraction
+    // 1. Try Backend OCR extraction (via N8nService / ApiService.scanDocumentOCR)
     try {
-      final n8nResult = await N8nService.extractImageInfo(imageFile: imageFile);
-      if (n8nResult['success'] == true && n8nResult['data'] != null) {
-        final data = n8nResult['data'];
+      final ocrResult = await N8nService.extractImageInfo(imageFile: imageFile);
+      if (ocrResult['success'] == true && ocrResult['data'] != null) {
+        final data = ocrResult['data'];
         return _formatExtractedDataToReply(data, userPrompt, isBn);
       }
     } catch (e) {
-      debugPrint('AgentService: N8n workflow error: $e');
+      debugPrint('AgentService: Backend OCR error: $e');
     }
 
-    // 3. Smart local civic analysis fallback
+    // 2. Smart local civic analysis fallback
     return _buildCivicImageAnalysisFallback(imageFile, userPrompt, isBn);
-  }
-
-  /// Multimodal Gemini 1.5 Flash Vision API call
-  static Future<String?> _callGeminiVision({
-    required String apiKey,
-    required File imageFile,
-    String? userPrompt,
-    required bool isBn,
-  }) async {
-    final bytes = await imageFile.readAsBytes();
-    final base64Image = base64Encode(bytes);
-    final filename = imageFile.path.toLowerCase();
-    String mimeType = 'image/jpeg';
-    if (filename.endsWith('.png')) {
-      mimeType = 'image/png';
-    } else if (filename.endsWith('.webp')) {
-      mimeType = 'image/webp';
-    }
-
-    final uri = Uri.parse(
-      'https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=$apiKey',
-    );
-
-    final promptText = isBn
-        ? '''
-আপনি বাংলাদেশ সরকারের ডিজিটাল নাগরিক সেবা সহকারী 'জনবন্ধু AI'।
-ব্যবহারকারী একটি নথির ছবি দিয়েছেন এবং এর বিশ্লেষণ ও সঠিক পরামর্শ চাচ্ছেন।
-${userPrompt != null && userPrompt.trim().isNotEmpty ? "ব্যবহারকারীর প্রশ্ন/নির্দেশনা: ${userPrompt.trim()}\n" : ""}
-গুরুত্বপূর্ণ দিকনির্দেশনা (দূরবর্তী ও অস্পষ্ট ছবির জন্য):
-• ছবিটি যদি দূর থেকে তোলা হয়, কিছুটা তির্যক বা আশপাশে টেবিল/মেঝে থাকে, তবে ব্যাকগ্রাউন্ড উপেক্ষা করে নথির মূল অংশে জুম করুন এবং মানবচোখে দৃশ্যমান সকল বাংলা ও ইংরেজি লেখা সতর্কভাবে পাঠ করুন।
-• এটি জাতীয় পরিচয়পত্রের সামনের দিক (নাম, পিতার নাম, NID নম্বর) অথবা পেছনের দিক (ঠিকানা, রক্তের গ্রুপ, ইস্যু তারিখ), ডিজিটাল জন্মনিবন্ধন (১৭ ডিজিট), প্রবেশপত্র, ট্রেড লাইসেন্স বা অন্য যেকোনো নাগরিক নথি হতে পারে।
-
-নিচের বিষয়গুলো সুস্পষ্টভাবে বাংলায় বিশ্লেষণ করে উত্তর দিন:
-১. 📋 **নথির পরিচিতি:** এটি কী ধরনের নথি? (যেমন: জাতীয় পরিচয়পত্র - সামনের অংশ / পেছনের অংশ, অনলাইন জন্ম নিবন্ধন, ই-পাসপোর্ট, ট্রেড লাইসেন্স, প্রবেশপত্র/মার্কশিট, ইত্যাদি)।
-২. 🔍 **শনাক্তকৃত তথ্যাবলি:**
-   - সামনের অংশ হলে: নাম, পিতার নাম, মাতার নাম, জন্মতারিখ, NID নম্বর।
-   - পেছনের অংশ হলে: সম্পূর্ণ ঠিকানা (বাসা, গ্রাম/মহল্লা, ডাকঘর, উপজেলা, জেলা), রক্তের গ্রুপ, প্রদানের তারিখ।
-   - অন্যান্য নথি হলে: সংশ্লিষ্ট সনদ নম্বর, পরীক্ষার রোল/বোর্ড, প্রতিষ্ঠানের নাম ইত্যাদি।
-৩. ⚠️ **পর্যবেক্ষণ ও স্পষ্টতা:**
-   • ছবির পাঠযোগ্যতা ও স্পষ্টতা কেমন?
-   • তথ্যে কোনো অসঙ্গতি বা মেয়াদোত্তীর্ণের ঝুঁকি আছে কি?
-৪. 🏛️ **প্রযোজ্য সরকারি সেবাসমূহ:** এই নথিটি নাগরিক কোন কোন সরকারি সেবায় ব্যবহার করতে পারবেন।
-৫. 💡 **পরবর্তী করণীয় ও পরামর্শ:** সরকারি পোর্টালে (.gov.bd) পরবর্তী সঠিক পদক্ষেপ।
-
-সুন্দর ও গোছানো ফরম্যাটে ইমোজি ও বুলেট পয়েন্ট দিয়ে উত্তর দিন। প্রাসঙ্গিক হলে উত্তরের শেষে একটি অ্যাকশন ট্যাগ যুক্ত করবেন (যেমন: [ACTION:service:passport:পাসপোর্ট আবেদন পেজে যান] অথবা [ACTION:tab:2:নাগরিক লকারে যান])।
-'''
-        : '''
-You are 'Jonobondhu AI', the intelligent civic assistant for Bangladesh government services.
-The user has provided an image of a citizen document for analysis.
-${userPrompt != null && userPrompt.trim().isNotEmpty ? "User Question: ${userPrompt.trim()}\n" : ""}
-IMPORTANT: If the photo is taken from a distance or slightly skewed, mentally crop to the document bounds and read all visible text. Accurately detect whether this is NID Front, NID Back (Address, Blood group, Issue date), Birth Certificate, Admit Card, or Trade License.
-
-Analyze thoroughly and provide a structured report:
-1. 📋 Document Identification: (Smart NID Front/Back, Birth Certificate, Admit Card, Trade License, etc.)
-2. 🔍 Extracted Details: Name, ID, Address, Blood Group, Issue Date, etc.
-3. ⚠️ Issues & Observations: Clarity, legibility, spelling checks.
-4. 🏛️ Applicable Government Services: Where can this be utilized?
-5. 💡 Recommended Next Steps: Where to go (.gov.bd) and what to do next.
-Format with clean bullet points. Append relevant navigation tags at the end if applicable.
-''';
-
-    final body = jsonEncode({
-      'contents': [
-        {
-          'parts': [
-            {'text': promptText},
-            {
-              'inline_data': {
-                'mime_type': mimeType,
-                'data': base64Image,
-              }
-            }
-          ]
-        }
-      ],
-      'generationConfig': {
-        'temperature': 0.3,
-        'maxOutputTokens': 1000,
-      },
-    });
-
-    final response = await http
-        .post(
-          uri,
-          headers: {'Content-Type': 'application/json'},
-          body: body,
-        )
-        .timeout(const Duration(seconds: 25));
-
-    if (response.statusCode == 200) {
-      final json = jsonDecode(response.body);
-      final candidates = json['candidates'] as List?;
-      if (candidates != null && candidates.isNotEmpty) {
-        final parts = candidates[0]['content']?['parts'] as List?;
-        if (parts != null && parts.isNotEmpty) {
-          return parts[0]['text']?.toString().trim();
-        }
-      }
-    }
-    return null;
   }
 
   static String _formatExtractedDataToReply(

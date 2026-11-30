@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import '../config/env.dart';
+import 'api_service.dart';
 
 /// High-precision ICAO Doc 9303 Type 3 (TD3) MRZ Parser for Bangladesh e-Passports & Passports
 class MrzParser {
@@ -28,8 +29,7 @@ class MrzParser {
       final passportNo = passportNoRaw.replaceAll('<', '').trim();
 
       // Nationality (chars 10-13)
-      final nationalityRaw = line2.length >= 13 ? line2.substring(10, 13).replaceAll('<', '') : '';
-      final nationality = nationalityRaw == 'BGD' ? 'Bangladeshi (বাংলাদেশী)' : nationalityRaw;
+      final nationality = line2.length >= 13 ? line2.substring(10, 13).replaceAll('<', '') : '';
 
       // Date of Birth (chars 13-19: YYMMDD)
       String dob = '';
@@ -41,10 +41,7 @@ class MrzParser {
       // Sex (char 20)
       String sex = '';
       if (line2.length >= 21) {
-        final s = line2.substring(20, 21);
-        if (s == 'M') sex = 'Male (পুরুষ)';
-        else if (s == 'F') sex = 'Female (মহিলা)';
-        else sex = s;
+        sex = line2.substring(20, 21);
       }
 
       // Expiry Date (chars 21-27: YYMMDD)
@@ -225,9 +222,13 @@ class N8nService {
       final pNo = normalized['passport_number']?.toString().trim() ?? '';
       final lNo = normalized['license_number']?.toString().trim() ?? '';
       final aNo = normalized['account_number']?.toString().trim() ?? '';
-      if (pNo.isNotEmpty) normalized['id_number'] = pNo;
-      else if (lNo.isNotEmpty) normalized['id_number'] = lNo;
-      else if (aNo.isNotEmpty) normalized['id_number'] = aNo;
+      if (pNo.isNotEmpty) {
+        normalized['id_number'] = pNo;
+      } else if (lNo.isNotEmpty) {
+        normalized['id_number'] = lNo;
+      } else if (aNo.isNotEmpty) {
+        normalized['id_number'] = aNo;
+      }
     }
 
     // Default Confidence Score if missing (derive from extracted field richness)
@@ -304,8 +305,8 @@ class N8nService {
         (passNo != null && passNo.isNotEmpty);
   }
 
-  /// Sends the image to backend OCR (/api/documents/scan-ocr), Gemini Vision AI,
-  /// or optional n8n webhook. Returns extracted fields strictly from the document.
+  /// Sends the image to backend OCR (/api/documents/scan-ocr).
+  /// Mirrors web application scanDocumentOCR behavior and extracts verified citizen fields.
   static Future<Map<String, dynamic>> extractImageInfo({
     required File imageFile,
     String? customWebhookUrl,
@@ -324,201 +325,30 @@ class N8nService {
       mimeType = 'application/pdf';
     }
 
-    // ─── 1. TRY DISHARI BACKEND OCR (/api/documents/scan-ocr) ──────────────
-    // This is the exact primary endpoint used by the web application
-    final primaryBackend = EnvConfig.apiBaseUrl;
-    final backendEndpoints = <String>{
-      '$primaryBackend/documents/scan-ocr',
-      if (primaryBackend.contains('localhost'))
-        primaryBackend.replaceAll('localhost', '10.0.2.2') + '/documents/scan-ocr',
-      if (primaryBackend.contains('10.0.2.2'))
-        primaryBackend.replaceAll('10.0.2.2', 'localhost') + '/documents/scan-ocr',
-      'http://10.0.2.2:5000/api/documents/scan-ocr',
-      'http://localhost:5000/api/documents/scan-ocr',
-    }.toList();
+    // ─── 1. CALL DISHARI BACKEND OCR (/api/documents/scan-ocr) ──────────────
+    try {
+      final ocrResult = await ApiService.scanDocumentOCR(
+        imageBase64: base64Image,
+        mimeType: mimeType,
+        docType: docType,
+        fileName: fileName,
+      );
 
-    for (final bEndpoint in backendEndpoints) {
-      try {
-        debugPrint('N8nService: Connecting to backend OCR endpoint: $bEndpoint');
-        final res = await http
-            .post(
-              Uri.parse(bEndpoint),
-              headers: {'Content-Type': 'application/json'},
-              body: jsonEncode({
-                'imageBase64': base64Image,
-                'mimeType': mimeType,
-                'docType': docType ?? 'nid_front',
-                'fileName': fileName,
-              }),
-            )
-            .timeout(const Duration(seconds: 15));
-
-        if (res.statusCode == 200 && res.body.isNotEmpty) {
-          final decoded = jsonDecode(res.body);
-          if (decoded is Map<String, dynamic> && decoded['document'] != null) {
-            final doc = decoded['document'];
-            if (doc is Map<String, dynamic>) {
-              final normalized = normalizeDocumentData(doc);
-              if (_hasMeaningfulData(normalized, docType)) {
-                return {
-                  'success': true,
-                  'data': normalized,
-                  'source': decoded['source'] ?? 'backend_ocr',
-                };
-              }
-            }
-          }
-        }
-      } catch (e) {
-        debugPrint('N8nService: Backend OCR endpoint $bEndpoint notice: $e');
-      }
-    }
-
-    // ─── 2. TRY DIRECT GEMINI VISION API (CASCADE MODELS) ─────────────────
-    final apiKey = EnvConfig.geminiApiKey;
-    if (apiKey.isNotEmpty) {
-      final extractionPrompt = '''You are an expert AI Universal OCR & document parsing system specializing in Bangladeshi and international citizen documents.
-USER EXPECTED DOCUMENT TYPE: ${docType ?? "Auto-detect"}
-
-IMPORTANT INSTRUCTIONS FOR ROBUST & DISTANT RECOGNITION:
-1. DISTANT OR IMPERFECT CAPTURE: The photo may have been taken from a distance, may contain desk/table/floor/hand backgrounds, may be slightly tilted, angled, dimly lit, or not perfectly sharp. Locate the document boundaries within the image, mentally crop to the document, and carefully read all visible Bengali (বাংলা) and English text.
-2. UNIVERSAL DOCUMENT TYPES SUPPORTED:
-   - "nid_front": Bangladesh National ID (front) with "গণপ্রজাতন্ত্রী বাংলাদেশ সরকার", "National ID Card", Bengali Name, English Name, Father's Name, Mother's Name, Date of Birth, NID Number.
-   - "nid_back": Bangladesh National ID (back) with Address ("ঠিকানা: বাসা/হোল্ডিং, গ্রাম/রাস্তা, ডাকঘর, উপজেলা/থানা, জেলা"), Blood Group ("রক্তের গ্রুপ"), Issue Date ("প্রদানের তারিখ").
-   - "passport": Bangladesh / International Passport. Extract Passport Number, Full Name, Date of Birth, Nationality, Date of Expiry, Issue Date, Gender. CRITICAL: Read the 2-line MRZ (Machine Readable Zone with '<' characters at the bottom) verbatim into "mrz_line1" and "mrz_line2".
-   - "birth_certificate": Digital Birth Registration (জন্ম নিবন্ধন সনদ) with 17-digit BRN (রেজিস্ট্রেশন নম্বর), Date of Birth, Child's Name, Father's Name, Mother's Name.
-   - "educational_transcript": HSC/SSC/Degree Admit Card, Marksheet, or Transcript with Exam Name, Roll, Registration Number, Board/University, GPA, Passing Year, Institution.
-   - "academic_certificate": Graduation/Board certificate.
-   - "driving_license": BRTA Driving License with Driving License Number, Vehicle Class, Issue Date, Expiry Date, Blood Group.
-   - "utility_bill": DESCO, DPDC, REB, Titas Gas, WASA bill with Account/Meter/Customer Number, Bill Month, Total Amount, Due Date.
-   - "tin_certificate": e-TIN Certificate with 12-digit TIN, Taxpayer Name, Taxes Zone, Circle.
-   - "trade_license": e-Trade License with Trade License Number, Business Name, Owner Name, Address.
-   - "citizenship_certificate": Local council / Ward / Union Parishad certificate.
-
-3. FOR NID BACK SIDE:
-   Extract the complete Address into "address", blood group into "blood_group", issue date into "issue_date", postal code into "postal_code", upazila into "upazila", district into "district". Set "doc_type": "nid_back".
-
-4. CONFIDENCE SCORE:
-   Estimate overall reading confidence from 75 to 99 based on image sharpness and character clarity into "confidence_score".
-
-Return STRICTLY a JSON object without markdown fences, conforming to:
-{
-  "doc_type": "nid_front" | "nid_back" | "passport" | "birth_certificate" | "educational_transcript" | "academic_certificate" | "driving_license" | "utility_bill" | "tin_certificate" | "trade_license" | "citizenship_certificate" | "other",
-  "doc_title": "Bengali descriptive document title",
-  "full_name_bn": "Bengali name",
-  "full_name_en": "English name",
-  "id_number": "Main ID, Passport, or Certificate number",
-  "passport_number": "Passport number if passport",
-  "nationality": "Nationality",
-  "expiry_date": "Expiry date (YYYY-MM-DD or DD/MM/YYYY)",
-  "mrz_line1": "First line of passport MRZ if passport",
-  "mrz_line2": "Second line of passport MRZ if passport",
-  "dob": "Date of Birth (YYYY-MM-DD or DD/MM/YYYY)",
-  "gender": "Gender",
-  "father_name": "Father's name",
-  "mother_name": "Mother's name",
-  "blood_group": "Blood group (e.g. A+, B+, O+, AB+)",
-  "address": "Full Bengali address",
-  "issue_date": "Issue date",
-  "postal_code": "Post code",
-  "district": "District",
-  "upazila": "Upazila/Thana",
-  "roll": "Roll number if exam/admit card",
-  "reg_no": "Registration number",
-  "board": "Board / University name",
-  "exam_name": "Exam name",
-  "gpa": "GPA / CGPA / Grade",
-  "passing_year": "Passing year",
-  "institution": "Institute name",
-  "license_number": "Driving license number",
-  "vehicle_class": "Vehicle class (Motorcycle/Light)",
-  "account_number": "Utility customer/account number",
-  "meter_number": "Utility meter number",
-  "bill_month": "Billing month",
-  "bill_amount": "Total payable bill amount",
-  "due_date": "Bill due date",
-  "business_name": "Business name if trade license",
-  "confidence_score": 95
-}''';
-
-      final requestBody = jsonEncode({
-        'contents': [
-          {
-            'parts': [
-              {
-                'text': extractionPrompt,
-              },
-              {
-                'inline_data': {
-                  'mime_type': mimeType,
-                  'data': base64Image,
-                }
-              }
-            ]
-          }
-        ]
-      });
-
-      final geminiModels = ['gemini-1.5-flash', 'gemini-2.0-flash', 'gemini-1.5-pro'];
-      for (final model in geminiModels) {
-        try {
-          debugPrint('N8nService: Trying direct Gemini Vision API ($model) for docType: $docType');
-          final geminiUri = Uri.parse(
-            'https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey',
-          );
-
-          final geminiRes = await http
-              .post(
-                geminiUri,
-                headers: {'Content-Type': 'application/json'},
-                body: requestBody,
-              )
-              .timeout(const Duration(seconds: 18));
-
-          if (geminiRes.statusCode == 200) {
-            final decoded = jsonDecode(geminiRes.body);
-            final candidates = decoded['candidates'] as List?;
-            if (candidates != null && candidates.isNotEmpty) {
-              final parts = candidates[0]['content']?['parts'] as List?;
-              if (parts != null && parts.isNotEmpty) {
-                final text = parts[0]['text']?.toString() ?? '';
-                final jsonMatch = RegExp(r'```(?:json)?\s*([\s\S]*?)```',
-                        caseSensitive: false)
-                    .firstMatch(text);
-                String jsonText = '';
-                if (jsonMatch != null) {
-                  jsonText = jsonMatch.group(1)!.trim();
-                } else {
-                  final start = text.indexOf('{');
-                  final end = text.lastIndexOf('}');
-                  if (start != -1 && end != -1) {
-                    jsonText = text.substring(start, end + 1);
-                  }
-                }
-
-                if (jsonText.isNotEmpty) {
-                  final parsedDoc = jsonDecode(jsonText);
-                  if (parsedDoc is Map<String, dynamic>) {
-                    final normalized = normalizeDocumentData(parsedDoc);
-                    if (_hasMeaningfulData(normalized, docType)) {
-                      return {
-                        'success': true,
-                        'data': normalized,
-                        'source': 'gemini_vision_$model',
-                      };
-                    }
-                  }
-                }
-              }
-            }
-          }
-        } catch (e) {
-          debugPrint('N8nService: Gemini direct call ($model) notice: $e');
+      if (ocrResult.success && ocrResult.document.isNotEmpty) {
+        final normalized = normalizeDocumentData(ocrResult.document);
+        if (_hasMeaningfulData(normalized, docType)) {
+          return {
+            'success': true,
+            'data': normalized,
+            'source': ocrResult.source ?? 'backend_ocr',
+          };
         }
       }
+    } catch (e) {
+      debugPrint('N8nService: Backend OCR error: $e');
     }
 
-    // ─── 3. TRY OPTIONAL N8N WEBHOOK IF CONFIGURED ─────────────────────────
+    // ─── 2. TRY OPTIONAL N8N WEBHOOK IF CONFIGURED ─────────────────────────
     if ((customWebhookUrl != null && customWebhookUrl.trim().isNotEmpty) ||
         EnvConfig.n8nWebhookUrl.isNotEmpty) {
       final n8nEndpoints = <String>{
@@ -570,7 +400,7 @@ Return STRICTLY a JSON object without markdown fences, conforming to:
       }
     }
 
-    // ─── 4. OCR FAILED TO EXTRACT ──────────────────────────────────────────
+    // ─── 3. OCR FAILED TO EXTRACT ──────────────────────────────────────────
     // Never return fake/mock citizen data as "success".
     return {
       'success': false,
