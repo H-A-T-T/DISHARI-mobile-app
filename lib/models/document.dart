@@ -58,6 +58,45 @@ class CitizenDocument {
     };
   }
 
+  CitizenDocument copyWith({
+    int? id,
+    int? userId,
+    String? docType,
+    String? fileName,
+    int? fileSize,
+    String? mimeType,
+    bool? verified,
+    Map<String, dynamic>? extractedMeta,
+    String? uploadedAt,
+    String? fileData,
+  }) {
+    return CitizenDocument(
+      id: id ?? this.id,
+      userId: userId ?? this.userId,
+      docType: docType ?? this.docType,
+      fileName: fileName ?? this.fileName,
+      fileSize: fileSize ?? this.fileSize,
+      mimeType: mimeType ?? this.mimeType,
+      verified: verified ?? this.verified,
+      extractedMeta: extractedMeta ?? this.extractedMeta,
+      uploadedAt: uploadedAt ?? this.uploadedAt,
+      fileData: fileData ?? this.fileData,
+    );
+  }
+
+  /// Returns the user-defined caption if available, otherwise the localized document type name.
+  String getDisplayTitle(bool isBn) {
+    final customCaption = extractedMeta['caption']?.toString().trim();
+    if (customCaption != null && customCaption.isNotEmpty) {
+      return customCaption;
+    }
+    final docTitle = extractedMeta['doc_title']?.toString().trim();
+    if (docTitle != null && docTitle.isNotEmpty) {
+      return docTitle;
+    }
+    return getDocTypeName(docType, isBn);
+  }
+
   static String getDocTypeName(String type, bool isBn) {
     switch (type) {
       case 'nid_front':

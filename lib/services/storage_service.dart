@@ -13,6 +13,8 @@ class StorageService {
   static const String keyCachedApps = 'dishari_cached_apps';
   static const String keyReadNotifs = 'dishari_read_notifs';
   static const String keyChatMessages = 'dishari_chat_messages';
+  static const String keyDocMetaOverrides = 'dishari_doc_meta_overrides';
+  static const String keyNidAccounts = 'dishari_nid_accounts';
 
   static Future<void> saveAuthToken(String token) async {
     final prefs = await SharedPreferences.getInstance();
@@ -82,6 +84,7 @@ class StorageService {
     await prefs.remove(keyCachedDocs);
     await prefs.remove(keyCachedApps);
     await prefs.remove(keyChatMessages);
+    await prefs.remove(keyDocMetaOverrides);
   }
 
   static Future<void> saveLanguage(String lang) async {
@@ -146,6 +149,77 @@ class StorageService {
       current.add(id);
       await prefs.setStringList(keyReadNotifs, current);
     }
+  }
+
+  static Future<void> saveDocumentOverride(
+    int docId, {
+    required String caption,
+    String? docType,
+  }) async {
+    final prefs = await SharedPreferences.getInstance();
+    final overrides = await getDocumentOverrides();
+    overrides[docId] = {
+      'caption': caption,
+      if (docType != null && docType.isNotEmpty) 'doc_type': docType,
+    };
+    final encoded = overrides.map((k, v) => MapEntry(k.toString(), v));
+    await prefs.setString(keyDocMetaOverrides, jsonEncode(encoded));
+  }
+
+  static Future<Map<int, Map<String, dynamic>>> getDocumentOverrides() async {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(keyDocMetaOverrides);
+    if (raw == null || raw.isEmpty) return {};
+    try {
+      final decoded = jsonDecode(raw) as Map<String, dynamic>;
+      final result = <int, Map<String, dynamic>>{};
+      decoded.forEach((key, value) {
+        final id = int.tryParse(key);
+        if (id != null && value is Map) {
+          result[id] = Map<String, dynamic>.from(value);
+        }
+      });
+      return result;
+    } catch (_) {
+      return {};
+    }
+  }
+
+  static String normalizeNidKey(String rawNid) {
+    const bn = ['০', '১', '২', '৩', '৪', '৫', '৬', '৭', '৮', '৯'];
+    var out = rawNid.trim();
+    for (var i = 0; i < 10; i++) {
+      out = out.replaceAll(bn[i], i.toString());
+    }
+    return out.replaceAll(RegExp(r'\D'), '');
+  }
+
+  /// Persists a NID -> UserProfile mapping across logouts on this device.
+  static Future<void> saveNidAccount(String nid, UserProfile user) async {
+    final key = normalizeNidKey(nid);
+    if (key.length < 10) return;
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(keyNidAccounts);
+    final Map<String, dynamic> map =
+        raw != null && raw.isNotEmpty ? Map<String, dynamic>.from(jsonDecode(raw)) : {};
+    map[key] = user.toJson();
+    await prefs.setString(keyNidAccounts, jsonEncode(map));
+  }
+
+  /// Looks up a previously logged-in / registered UserProfile by NID.
+  static Future<UserProfile?> getNidAccount(String nid) async {
+    final key = normalizeNidKey(nid);
+    if (key.length < 10) return null;
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(keyNidAccounts);
+    if (raw == null || raw.isEmpty) return null;
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is Map && decoded[key] is Map) {
+        return UserProfile.fromJson(Map<String, dynamic>.from(decoded[key]));
+      }
+    } catch (_) {}
+    return null;
   }
 }
 

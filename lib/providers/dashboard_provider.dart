@@ -72,6 +72,7 @@ class DashboardProvider extends ChangeNotifier {
       }
 
       // 1. Immediately ensure local/cached/demo data is ready
+      final overrides = await StorageService.getDocumentOverrides();
       List<CitizenDocument> localDocs = await StorageService.getDocuments();
       List<CitizenApplication> localApps = await StorageService.getApplications();
 
@@ -84,7 +85,7 @@ class DashboardProvider extends ChangeNotifier {
         await StorageService.saveApplications(localApps);
       }
 
-      _documents = localDocs;
+      _documents = _applyDocumentOverrides(localDocs, overrides);
       _applications = localApps;
       _deadlines = SeedData.defaultDeadlines;
       _isLoading = false;
@@ -96,8 +97,8 @@ class DashboardProvider extends ChangeNotifier {
       final netDeadlines = await ApiService.fetchDeadlines();
 
       if (netDocs.isNotEmpty) {
-        _documents = netDocs;
-        await StorageService.saveDocuments(netDocs);
+        _documents = _applyDocumentOverrides(netDocs, overrides);
+        await StorageService.saveDocuments(_documents);
       }
       if (netApps.isNotEmpty) {
         _applications = netApps;
@@ -222,6 +223,61 @@ class DashboardProvider extends ChangeNotifier {
 
   void removeDocumentLocally(int id) {
     _documents.removeWhere((d) => d.id == id);
+    notifyListeners();
+  }
+
+  List<CitizenDocument> _applyDocumentOverrides(
+    List<CitizenDocument> docs,
+    Map<int, Map<String, dynamic>> overrides,
+  ) {
+    if (overrides.isEmpty) return docs;
+    return docs.map((doc) {
+      final ov = overrides[doc.id];
+      if (ov == null) return doc;
+      final newMeta = Map<String, dynamic>.from(doc.extractedMeta);
+      final cap = ov['caption']?.toString().trim() ?? '';
+      if (cap.isNotEmpty) {
+        newMeta['caption'] = cap;
+        newMeta['doc_title'] = cap;
+      }
+      final newType = ov['doc_type']?.toString().trim();
+      return doc.copyWith(
+        docType: (newType != null && newType.isNotEmpty) ? newType : doc.docType,
+        extractedMeta: newMeta,
+      );
+    }).toList();
+  }
+
+  Future<void> updateDocumentCaption(
+    int id,
+    String newCaption, {
+    String? newDocType,
+  }) async {
+    final trimmed = newCaption.trim();
+    final idx = _documents.indexWhere((d) => d.id == id);
+    if (idx == -1) return;
+
+    final current = _documents[idx];
+    final updatedMeta = Map<String, dynamic>.from(current.extractedMeta);
+    if (trimmed.isNotEmpty) {
+      updatedMeta['caption'] = trimmed;
+      updatedMeta['doc_title'] = trimmed;
+    } else {
+      updatedMeta.remove('caption');
+      updatedMeta.remove('doc_title');
+    }
+
+    _documents[idx] = current.copyWith(
+      docType: (newDocType != null && newDocType.isNotEmpty) ? newDocType : current.docType,
+      extractedMeta: updatedMeta,
+    );
+
+    await StorageService.saveDocuments(_documents);
+    await StorageService.saveDocumentOverride(
+      id,
+      caption: trimmed,
+      docType: newDocType ?? current.docType,
+    );
     notifyListeners();
   }
 

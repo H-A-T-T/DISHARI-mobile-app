@@ -33,6 +33,7 @@ class _ImageVerificationScreenState extends State<ImageVerificationScreen> {
   static const List<String> _validDocTypes = [
     'nid_front',
     'nid_back',
+    'photo',
     'passport',
     'birth_certificate',
     'educational_transcript',
@@ -94,6 +95,7 @@ class _ImageVerificationScreenState extends State<ImageVerificationScreen> {
   String? _selectedDocType;
   int _confidenceScore = 95;
   bool _showAllFields = false;
+  bool _didSeedInitialCaption = false;
 
   /// metadata key -> controller (সংগ্রহের জন্য)
   late final Map<String, TextEditingController> _metaControllers = {
@@ -130,14 +132,36 @@ class _ImageVerificationScreenState extends State<ImageVerificationScreen> {
     'vehicle_class': _vehicleClassController,
   };
 
+  bool get _isPhotoMode => _selectedDocType == 'photo';
+
   @override
   void initState() {
     super.initState();
     _currentImageFile = widget.initialImageFile;
-    _selectedDocType = _normalizeDocType(widget.initialDocType);
+    _selectedDocType = _normalizeDocType(widget.initialDocType) ?? 'other';
 
-    // Auto-start extraction on open
-    _processWithN8nWorkflow();
+    // পাসপোর্ট সাইজ ছবিতে ওসিআর চালানোর প্রয়োজন নেই
+    if (_isPhotoMode) {
+      _isProcessing = false;
+      _extractionSource = null;
+      _errorMessage = null;
+    } else {
+      // Auto-start extraction on open for scannable documents
+      _processWithN8nWorkflow();
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_didSeedInitialCaption) {
+      _didSeedInitialCaption = true;
+      if (_docTitleController.text.trim().isEmpty && _selectedDocType != null) {
+        final isBn = context.read<LanguageProvider>().isBn;
+        _docTitleController.text =
+            CitizenDocument.getDocTypeName(_selectedDocType!, isBn);
+      }
+    }
   }
 
   @override
@@ -175,7 +199,17 @@ class _ImageVerificationScreenState extends State<ImageVerificationScreen> {
       return '';
     }
 
-    _docTitleController.text = getVal(['doc_title', 'document_type', 'type']);
+    final isBn = mounted ? context.read<LanguageProvider>().isBn : true;
+    final previousType = _selectedDocType;
+    final prevDefaultBn = previousType != null
+        ? CitizenDocument.getDocTypeName(previousType, true)
+        : '';
+    final prevDefaultEn = previousType != null
+        ? CitizenDocument.getDocTypeName(previousType, false)
+        : '';
+    final existingTitle = _docTitleController.text.trim();
+    final scannedTitle = getVal(['doc_title', 'document_type', 'type']);
+
     _fullNameBnController.text = getVal(
         ['full_name_bn', 'name_bn', 'name', 'full_name', 'candidate_name']);
     _fullNameEnController.text =
@@ -239,8 +273,21 @@ class _ImageVerificationScreenState extends State<ImageVerificationScreen> {
 
     final detected = _detectDocType(data);
     _selectedDocType = _normalizeDocType(detected) ?? 'other';
-    if (_selectedDocType != 'nid_front') {
+    if (_selectedDocType != 'nid_front' && _selectedDocType != 'photo') {
       _showAllFields = true;
+    }
+
+    final isUsingDefaultTitle = existingTitle.isEmpty ||
+        existingTitle == prevDefaultBn ||
+        existingTitle == prevDefaultEn;
+    if (isUsingDefaultTitle) {
+      if (scannedTitle.isNotEmpty &&
+          scannedTitle != 'ডিজিটাল সংরক্ষিত নাগরিক নথি') {
+        _docTitleController.text = scannedTitle;
+      } else {
+        _docTitleController.text =
+            CitizenDocument.getDocTypeName(_selectedDocType!, isBn);
+      }
     }
   }
 
@@ -250,20 +297,37 @@ class _ImageVerificationScreenState extends State<ImageVerificationScreen> {
       final v = controller.text.trim();
       if (v.isNotEmpty) meta[key] = v;
     });
-    meta['confidence_score'] = _confidenceScore;
+    final caption = _docTitleController.text.trim();
+    if (caption.isNotEmpty) {
+      meta['doc_title'] = caption;
+      meta['caption'] = caption;
+    }
+    if (!_isPhotoMode && _extractionSource != null) {
+      meta['confidence_score'] = _confidenceScore;
+    }
     meta['doc_type'] = _selectedDocType ?? _detectDocType(meta);
     return meta;
   }
 
   String _detectDocType(Map<String, dynamic> meta) {
-    if (_selectedDocType != null && _selectedDocType != 'other') {
+    if (_selectedDocType == 'photo' ||
+        widget.initialDocType?.trim().toLowerCase() == 'photo') {
+      return 'photo';
+    }
+    if (_selectedDocType != null &&
+        _selectedDocType != 'other' &&
+        _validDocTypes.contains(_selectedDocType)) {
       return _selectedDocType!;
     }
-    if (widget.initialDocType != null && widget.initialDocType != 'other') {
+    if (widget.initialDocType != null &&
+        widget.initialDocType != 'other' &&
+        _validDocTypes.contains(widget.initialDocType)) {
       return widget.initialDocType!;
     }
     final docType = (meta['doc_type']?.toString() ?? '').toLowerCase();
-    if (docType.isNotEmpty && docType != 'other') {
+    if (docType.isNotEmpty &&
+        docType != 'other' &&
+        _validDocTypes.contains(docType)) {
       return docType;
     }
     final title = (meta['doc_title']?.toString() ?? '').toLowerCase();
@@ -271,6 +335,11 @@ class _ImageVerificationScreenState extends State<ImageVerificationScreen> {
     final addr = meta['address']?.toString() ?? '';
     final hasName = (meta['full_name_bn']?.toString().isNotEmpty ?? false) ||
         (meta['full_name_en']?.toString().isNotEmpty ?? false);
+
+    // Photo
+    if (title.contains('photo') || title.contains('ছবি')) {
+      return 'photo';
+    }
 
     // Passport
     if (title.contains('passport') ||
@@ -358,7 +427,17 @@ class _ImageVerificationScreenState extends State<ImageVerificationScreen> {
       return 'citizenship_certificate';
     }
 
-    return 'nid_front';
+    // NID Front (explicit match only)
+    if (title.contains('জাতীয় পরিচয়') ||
+        title.contains('national id') ||
+        title.contains('nid') ||
+        (hasName && (id.length == 10 || id.length == 13))) {
+      return 'nid_front';
+    }
+
+    return _normalizeDocType(_selectedDocType) ??
+        _normalizeDocType(widget.initialDocType) ??
+        'other';
   }
 
   Future<void> _pickNewImage(ImageSource source) async {
@@ -375,7 +454,9 @@ class _ImageVerificationScreenState extends State<ImageVerificationScreen> {
           _currentImageFile = optimized;
           _errorMessage = null;
         });
-        await _processWithN8nWorkflow();
+        if (!_isPhotoMode) {
+          await _processWithN8nWorkflow();
+        }
       }
     } catch (e) {
       if (mounted) {
@@ -397,7 +478,9 @@ class _ImageVerificationScreenState extends State<ImageVerificationScreen> {
           _currentImageFile = optimized;
           _errorMessage = null;
         });
-        await _processWithN8nWorkflow();
+        if (!_isPhotoMode) {
+          await _processWithN8nWorkflow();
+        }
       }
     } catch (e) {
       if (mounted) {
@@ -409,6 +492,17 @@ class _ImageVerificationScreenState extends State<ImageVerificationScreen> {
   }
 
   Future<void> _processWithN8nWorkflow() async {
+    if (_isPhotoMode) {
+      if (mounted) {
+        setState(() {
+          _isProcessing = false;
+          _errorMessage = null;
+          _extractionSource = null;
+        });
+      }
+      return;
+    }
+
     setState(() {
       _isProcessing = true;
       _errorMessage = null;
@@ -419,7 +513,7 @@ class _ImageVerificationScreenState extends State<ImageVerificationScreen> {
       final preparedFile = await ImageUtils.prepareImageForUpload(_currentImageFile);
       final result = await N8nService.extractImageInfo(
         imageFile: preparedFile,
-        docType: widget.initialDocType,
+        docType: _selectedDocType ?? widget.initialDocType,
       );
 
       if (mounted) {
@@ -529,7 +623,9 @@ class _ImageVerificationScreenState extends State<ImageVerificationScreen> {
         backgroundColor: AppColors.bgSurface,
         elevation: 0,
         title: Text(
-          isBn ? 'নথি যাচাই ও অনুমোদন' : 'Document Verification & Approval',
+          _isPhotoMode
+              ? (isBn ? 'ছবি সংরক্ষণ ও ক্যাপশন' : 'Save Photo & Caption')
+              : (isBn ? 'নথি যাচাই ও অনুমোদন' : 'Document Verification & Approval'),
           style: GoogleFonts.notoSansBengali(
             fontSize: 15,
             fontWeight: FontWeight.w700,
@@ -559,9 +655,13 @@ class _ImageVerificationScreenState extends State<ImageVerificationScreen> {
                 onPressed: _isProcessing ? null : _approveAndSave,
                 icon: const Icon(Icons.check_circle_outline, size: 18),
                 label: Text(
-                  isBn
-                      ? 'তথ্য সঠিক — অনুমোদন ও লকারে সংরক্ষণ করুন'
-                      : 'Approve & Save to Locker',
+                  _isPhotoMode
+                      ? (isBn
+                          ? 'ছবি লকারে সংরক্ষণ করুন'
+                          : 'Save Photo to Locker')
+                      : (isBn
+                          ? 'তথ্য সঠিক — অনুমোদন ও লকারে সংরক্ষণ করুন'
+                          : 'Approve & Save to Locker'),
                   style: GoogleFonts.notoSansBengali(
                     fontSize: 13,
                     fontWeight: FontWeight.w700,
@@ -599,9 +699,13 @@ class _ImageVerificationScreenState extends State<ImageVerificationScreen> {
           const SizedBox(width: 10),
           Expanded(
             child: Text(
-              isBn
-                  ? 'ছবিটি স্ক্যান করে নিচের তথ্যগুলো উদ্ধার করা হয়েছে। কোনো তথ্য ভুল থাকলে এখনই সম্পাদনা করে নিশ্চিত করুন।'
-                  : 'Extracted data from your document. You can verify and edit any field below before saving to your secure locker.',
+              _isPhotoMode
+                  ? (isBn
+                      ? 'পাসপোর্ট সাইজ ছবির জন্য ওসিআর (OCR) স্ক্যান প্রয়োজন হয় না। নিচে আপনার পছন্দমতো ক্যাপশন লিখে লকারে সংরক্ষণ করুন।'
+                      : 'OCR scanning is not required for passport-size photos. Edit the caption below and save directly to your locker.')
+                  : (isBn
+                      ? 'ছবিটি স্ক্যান করে নিচের তথ্যগুলো উদ্ধার করা হয়েছে। কোনো তথ্য ভুল থাকলে এখনই সম্পাদনা করে নিশ্চিত করুন।'
+                      : 'Extracted data from your document. You can verify and edit any field below before saving to your secure locker.'),
               style: GoogleFonts.notoSansBengali(
                 fontSize: 12,
                 color: AppColors.darkGreen,
@@ -811,37 +915,81 @@ class _ImageVerificationScreenState extends State<ImageVerificationScreen> {
               ),
             )
           else ...[
-            if (_errorMessage != null) _buildErrorBox(isBn),
-            _buildConfidenceBadge(isBn),
+            if (!_isPhotoMode && _errorMessage != null) _buildErrorBox(isBn),
+            if (!_isPhotoMode && _extractionSource != null)
+              _buildConfidenceBadge(isBn),
             _buildDocTypeDropdown(isBn),
-            ..._buildTypeSpecificFields(isBn),
-            if (_showAllFields) ..._buildExtraFields(isBn),
-            TextButton.icon(
-              onPressed: () {
-                setState(() {
-                  _showAllFields = !_showAllFields;
-                });
-              },
-              icon: Icon(
-                _showAllFields
-                    ? Icons.keyboard_arrow_up
-                    : Icons.keyboard_arrow_down,
-                size: 16,
-                color: AppColors.primaryGreen,
-              ),
-              label: Text(
-                _showAllFields
-                    ? (isBn ? 'কম ফিল্ড দেখান' : 'Show Fewer Fields')
-                    : (isBn
-                        ? 'অন্যান্য সকল ফিল্ড দেখান ও সম্পাদনা করুন'
-                        : 'Show All Available Fields'),
-                style: GoogleFonts.notoSansBengali(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w600,
-                  color: AppColors.primaryGreen,
+            _buildFieldInput(
+              labelBn: _isPhotoMode
+                  ? 'ছবির ক্যাপশন / শিরোনাম'
+                  : 'ডকুমেন্টের ক্যাপশন / শিরোনাম',
+              labelEn: _isPhotoMode
+                  ? 'Photo Caption / Title'
+                  : 'Document Caption / Title',
+              hintBn: _isPhotoMode
+                  ? 'যেমন: আমার পাসপোর্ট সাইজ ছবি'
+                  : 'যেমন: আমার স্মার্ট এনআইডি / সনদ',
+              hintEn: _isPhotoMode
+                  ? 'e.g. My Passport Size Photo'
+                  : 'e.g. My Smart NID / Certificate',
+              controller: _docTitleController,
+              isBn: isBn,
+            ),
+            if (!_isPhotoMode && _extractionSource == null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: OutlinedButton.icon(
+                    onPressed: _processWithN8nWorkflow,
+                    icon: const Icon(Icons.document_scanner_outlined, size: 15),
+                    label: Text(
+                      isBn ? 'AI ওসিআর দিয়ে স্ক্যান করুন' : 'Scan with AI OCR',
+                      style: GoogleFonts.notoSansBengali(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: AppColors.primaryGreen,
+                      side: const BorderSide(color: AppColors.primaryGreen),
+                      shape: const RoundedRectangleBorder(),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 12, vertical: 8),
+                    ),
+                  ),
                 ),
               ),
-            ),
+            ..._buildTypeSpecificFields(isBn),
+            if (!_isPhotoMode) ...[
+              if (_showAllFields) ..._buildExtraFields(isBn),
+              TextButton.icon(
+                onPressed: () {
+                  setState(() {
+                    _showAllFields = !_showAllFields;
+                  });
+                },
+                icon: Icon(
+                  _showAllFields
+                      ? Icons.keyboard_arrow_up
+                      : Icons.keyboard_arrow_down,
+                  size: 16,
+                  color: AppColors.primaryGreen,
+                ),
+                label: Text(
+                  _showAllFields
+                      ? (isBn ? 'কম ফিল্ড দেখান' : 'Show Fewer Fields')
+                      : (isBn
+                          ? 'অন্যান্য সকল ফিল্ড দেখান ও সম্পাদনা করুন'
+                          : 'Show All Available Fields'),
+                  style: GoogleFonts.notoSansBengali(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color: AppColors.primaryGreen,
+                  ),
+                ),
+              ),
+            ],
           ],
         ],
       ),
@@ -928,8 +1076,9 @@ class _ImageVerificationScreenState extends State<ImageVerificationScreen> {
 
   Widget _buildDocTypeDropdown(bool isBn) {
     final labels = <String, String>{
-      'nid_front': isBn ? 'জাতীয় পরিচয়পত্র (সামনের পাতা)' : 'NID Front Side',
-      'nid_back': isBn ? 'জাতীয় পরিচয়পত্র (পেছনের পাতা)' : 'NID Back Side',
+      'nid_front': isBn ? 'জাতীয় পরিচয়পত্র (সামনের অংশ)' : 'NID Front Side',
+      'nid_back': isBn ? 'জাতীয় পরিচয়পত্র (পেছনের অংশ)' : 'NID Back Side',
+      'photo': isBn ? 'পাসপোর্ট সাইজ ছবি (Photo)' : 'Passport Size Photo',
       'passport':
           isBn ? 'আন্তর্জাতিক পাসপোর্ট (Passport)' : 'Passport (ICAO 9303)',
       'birth_certificate':
@@ -969,7 +1118,7 @@ class _ImageVerificationScreenState extends State<ImageVerificationScreen> {
           const SizedBox(height: 4),
           DropdownButtonFormField<String>(
             // ignore: deprecated_member_use
-            value: _normalizeDocType(_selectedDocType) ?? 'nid_front',
+            value: _normalizeDocType(_selectedDocType) ?? 'other',
             isDense: true,
             isExpanded: true,
             decoration: const InputDecoration(
@@ -999,8 +1148,23 @@ class _ImageVerificationScreenState extends State<ImageVerificationScreen> {
                 .toList(),
             onChanged: (val) {
               if (val != null) {
+                final prevType = _selectedDocType ?? 'other';
+                final prevDefaultBn = CitizenDocument.getDocTypeName(prevType, true);
+                final prevDefaultEn = CitizenDocument.getDocTypeName(prevType, false);
                 setState(() {
                   _selectedDocType = val;
+                  if (val == 'photo') {
+                    _isProcessing = false;
+                    _errorMessage = null;
+                    _extractionSource = null;
+                  }
+                  final currentCaption = _docTitleController.text.trim();
+                  if (currentCaption.isEmpty ||
+                      currentCaption == prevDefaultBn ||
+                      currentCaption == prevDefaultEn) {
+                    _docTitleController.text =
+                        CitizenDocument.getDocTypeName(val, isBn);
+                  }
                 });
               }
             },
@@ -1314,15 +1478,12 @@ class _ImageVerificationScreenState extends State<ImageVerificationScreen> {
           ),
         ];
 
+      case 'photo':
+        return const [];
+
       default:
         // NID Front / Birth Certificate / Other
         return [
-          _buildFieldInput(
-            labelBn: 'নথির নাম',
-            labelEn: 'Document Title',
-            controller: _docTitleController,
-            isBn: isBn,
-          ),
           _buildFieldInput(
             labelBn: 'নাগরিক নাম (বাংলা)',
             labelEn: 'Name (Bengali)',
@@ -1449,6 +1610,8 @@ class _ImageVerificationScreenState extends State<ImageVerificationScreen> {
     required String labelEn,
     required TextEditingController controller,
     required bool isBn,
+    String? hintBn,
+    String? hintEn,
     int maxLines = 1,
     bool isMonospace = false,
   }) {
@@ -1480,21 +1643,26 @@ class _ImageVerificationScreenState extends State<ImageVerificationScreen> {
                     fontWeight: FontWeight.w600,
                     color: AppColors.textPrimary,
                   ),
-            decoration: const InputDecoration(
+            decoration: InputDecoration(
               isDense: true,
+              hintText: isBn ? hintBn : hintEn,
+              hintStyle: GoogleFonts.notoSansBengali(
+                fontSize: 11,
+                color: AppColors.textMuted,
+              ),
               contentPadding:
-                  EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+                  const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
               fillColor: AppColors.bgMuted,
               filled: true,
-              border: OutlineInputBorder(
+              border: const OutlineInputBorder(
                 borderRadius: BorderRadius.zero,
                 borderSide: BorderSide(color: AppColors.border),
               ),
-              enabledBorder: OutlineInputBorder(
+              enabledBorder: const OutlineInputBorder(
                 borderRadius: BorderRadius.zero,
                 borderSide: BorderSide(color: AppColors.border),
               ),
-              focusedBorder: OutlineInputBorder(
+              focusedBorder: const OutlineInputBorder(
                 borderRadius: BorderRadius.zero,
                 borderSide:
                     BorderSide(color: AppColors.primaryGreen, width: 1.5),

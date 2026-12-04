@@ -123,7 +123,8 @@ class _LoginScreenState extends State<LoginScreen> {
           meta['nid_number']?.toString().trim() ??
           meta['nid']?.toString().trim() ??
           '';
-      final cleanNid = rawNid.replaceAll(RegExp(r'[^0-9]'), '');
+      final cleanNid = AppConstants.toEnglishNumber(rawNid)
+          .replaceAll(RegExp(r'[^0-9]'), '');
 
       final extractedBn = meta['full_name_bn']?.toString().trim() ?? '';
       final extractedEn = meta['full_name_en']?.toString().trim() ?? '';
@@ -133,50 +134,58 @@ class _LoginScreenState extends State<LoginScreen> {
           ? (extractedBn.isNotEmpty ? extractedBn : (extractedEn.isNotEmpty ? extractedEn : extractedGen))
           : (extractedEn.isNotEmpty ? extractedEn : (extractedBn.isNotEmpty ? extractedBn : extractedGen));
 
-      if (cleanNid.isEmpty && fullName.isEmpty) {
+      if (cleanNid.length < 10) {
         throw Exception(isBn
-            ? 'এনআইডি কার্ডের তথ্য পড়া যায়নি। অনুগ্রহ করে সম্পূর্ণ ও স্পষ্ট ছবি দিন।'
-            : 'Could not read NID card details. Please provide a clear, full image.');
+            ? 'এনআইডি নম্বরটি স্পষ্টভাবে পড়া যায়নি। অনুগ্রহ করে আরও স্পষ্ট ছবি তুলুন অথবা ম্যানুয়াল এনআইডি দিয়ে লগইন করুন।'
+            : 'Could not detect a valid NID number. Please provide a clearer image or use Manual NID login.');
       }
-
-      final safeId = (DateTime.now().millisecondsSinceEpoch % 2000000000);
-      final citizenNid = cleanNid.isNotEmpty ? cleanNid : '$safeId';
-      final phone = '017${citizenNid.length >= 8 ? citizenNid.substring(citizenNid.length - 8) : "12345678"}';
-
-      final citizenUser = UserProfile(
-        id: safeId,
-        fullName: fullName.isNotEmpty ? fullName : (isBn ? 'নাগরিক' : 'Citizen'),
-        phone: phone,
-        email: null,
-        citizenId: 'NID-$citizenNid',
-      );
 
       if (!mounted) return;
       final auth = Provider.of<AuthProvider>(context, listen: false);
       final dashboard = Provider.of<DashboardProvider>(context, listen: false);
 
-      await auth.loginWithCitizenProfile(citizenUser);
+      final citizenUser = await auth.resolveNidLogin(
+        nid: cleanNid,
+        fullName: fullName.isNotEmpty ? fullName : null,
+      );
 
-      // Save scanned NID into Document Locker
-      try {
-        final bytes = await file.readAsBytes();
-        await dashboard.uploadDocument(
-          userId: citizenUser.id,
-          docType: 'nid_front',
-          fileName: file.path.split(Platform.pathSeparator).last,
-          fileSize: file.lengthSync(),
-          mimeType: 'image/jpeg',
-          fileData: base64Encode(bytes),
-          extractedMeta: {
-            ...meta,
-            'id_number': citizenNid,
-            'full_name_bn': extractedBn.isNotEmpty ? extractedBn : fullName,
-            'full_name_en': extractedEn.isNotEmpty ? extractedEn : fullName,
-            'verified_source': 'Smart NID Optical Registration',
-          },
-        );
-      } catch (e) {
-        debugPrint('NID auto save error: $e');
+      await dashboard.loadDashboardData(
+        citizenUser.id,
+        isDemo: citizenUser.id == 1,
+      );
+
+      final alreadyHasSameNid = dashboard.documents.any((d) {
+        if (d.docType != 'nid_front') return false;
+        final existingNid = AppConstants.toEnglishNumber(
+          d.extractedMeta['id_number']?.toString() ??
+              d.extractedMeta['nid_number']?.toString() ??
+              '',
+        ).replaceAll(RegExp(r'[^0-9]'), '');
+        return existingNid == cleanNid || existingNid.isEmpty;
+      });
+
+      // Save scanned NID into Document Locker only if not already stored
+      if (!alreadyHasSameNid) {
+        try {
+          final bytes = await file.readAsBytes();
+          await dashboard.uploadDocument(
+            userId: citizenUser.id,
+            docType: 'nid_front',
+            fileName: file.path.split(Platform.pathSeparator).last,
+            fileSize: file.lengthSync(),
+            mimeType: 'image/jpeg',
+            fileData: base64Encode(bytes),
+            extractedMeta: {
+              ...meta,
+              'id_number': cleanNid,
+              'full_name_bn': extractedBn.isNotEmpty ? extractedBn : fullName,
+              'full_name_en': extractedEn.isNotEmpty ? extractedEn : fullName,
+              'verified_source': 'Smart NID Optical Registration',
+            },
+          );
+        } catch (e) {
+          debugPrint('NID auto save error: $e');
+        }
       }
 
       if (mounted) {
@@ -684,12 +693,24 @@ class _LoginScreenState extends State<LoginScreen> {
     }
 
     final auth = Provider.of<AuthProvider>(context, listen: false);
-    final result = await auth.login(
-      identifier: identifier,
-      password: _loginMode == 'email' && _passwordController.text.trim().isNotEmpty
-          ? _passwordController.text.trim()
-          : null,
-    );
+    late final ({bool success, String? error}) result;
+
+    if (_loginMode == 'manual_nid') {
+      await auth.resolveNidLogin(
+        nid: identifier,
+        fullName: _fullNameController.text.trim().isNotEmpty
+            ? _fullNameController.text.trim()
+            : null,
+      );
+      result = (success: true, error: null);
+    } else {
+      result = await auth.login(
+        identifier: identifier,
+        password: _loginMode == 'email' && _passwordController.text.trim().isNotEmpty
+            ? _passwordController.text.trim()
+            : null,
+      );
+    }
 
     if (result.success && mounted) {
       final dashboard = Provider.of<DashboardProvider>(context, listen: false);

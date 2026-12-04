@@ -118,7 +118,7 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
   @override
   Widget build(BuildContext context) {
     final isBn = context.watch<LanguageProvider>().isBn;
-    final title = CitizenDocument.getDocTypeName(widget.document.docType, isBn);
+    final title = widget.document.getDisplayTitle(isBn);
     final bytes = DocumentCache.getOrDecodeBytes(widget.document.id, widget.document.fileData);
 
     return Scaffold(

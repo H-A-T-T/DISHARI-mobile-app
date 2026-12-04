@@ -208,4 +208,122 @@ void main() {
       expect(find.text('মোবাইল নম্বর'), findsOneWidget);
     });
   });
+
+  group('Persistent NID Login Resolution Tests', () {
+    test('Repeat NID login after logout preserves the same user id and citizenId', () async {
+      SharedPreferences.setMockInitialValues({});
+      final auth = AuthProvider();
+
+      // Simulate backend returning user id 42 for NID 1995123456789
+      Future<({bool success, UserProfile? user, String? error})> mockBackendLogin({
+        required String identifier,
+        String? password,
+      }) async {
+        return (
+          success: true,
+          user: UserProfile(
+            id: 42,
+            fullName: 'নাগরিক',
+            phone: identifier,
+            citizenId: 'BD-USER-482',
+          ),
+          error: null,
+        );
+      }
+
+      // First scan/login with NID
+      final firstLogin = await auth.resolveNidLogin(
+        nid: '1995123456789',
+        fullName: 'রহিম উদ্দিন',
+        loginFn: mockBackendLogin,
+      );
+      expect(firstLogin.id, 42);
+      expect(firstLogin.citizenId, 'BD-USER-482');
+      expect(firstLogin.fullName, 'রহিম উদ্দিন');
+      expect(firstLogin.nid, '1995123456789');
+
+      // Logout
+      await auth.logout();
+      expect(auth.isLoggedIn, isFalse);
+
+      // Re-login with same NID (in Bengali numerals) even if backend is offline
+      Future<({bool success, UserProfile? user, String? error})> offlineLogin({
+        required String identifier,
+        String? password,
+      }) async {
+        return (success: false, user: null, error: 'Offline');
+      }
+
+      final secondLogin = await auth.resolveNidLogin(
+        nid: '১৯৯৫১২৩৪৫৬৭৮৯',
+        loginFn: offlineLogin,
+      );
+      expect(secondLogin.id, 42);
+      expect(secondLogin.citizenId, 'BD-USER-482');
+      expect(secondLogin.fullName, 'রহিম উদ্দিন');
+      expect(secondLogin.nid, '1995123456789');
+    });
+
+    test('Phone registration linked with NID resolves to same account on NID login', () async {
+      SharedPreferences.setMockInitialValues({});
+      final auth = AuthProvider();
+
+      final registeredUser = UserProfile(
+        id: 88,
+        fullName: 'তানভীর আহমেদ',
+        phone: '01798765432',
+        email: 'tanvir@dishari.bd',
+        citizenId: 'BD-USER-888',
+      );
+      await auth.loginWithCitizenProfile(registeredUser);
+      await auth.updateProfile(
+        fullName: registeredUser.fullName,
+        email: registeredUser.email,
+        nid: '19981234567890123',
+      );
+
+      await auth.logout();
+
+      String? capturedIdentifier;
+      Future<({bool success, UserProfile? user, String? error})> mockBackendLogin({
+        required String identifier,
+        String? password,
+      }) async {
+        capturedIdentifier = identifier;
+        return (success: true, user: registeredUser, error: null);
+      }
+
+      final relogin = await auth.resolveNidLogin(
+        nid: '19981234567890123',
+        loginFn: mockBackendLogin,
+      );
+
+      // Should query backend with the linked phone number, not create a duplicate user
+      expect(capturedIdentifier, '01798765432');
+      expect(relogin.id, 88);
+      expect(relogin.citizenId, 'BD-USER-888');
+      expect(relogin.phone, '01798765432');
+    });
+
+    test('Offline deterministic NID ID is identical across calls and never timestamp-based', () async {
+      SharedPreferences.setMockInitialValues({});
+      final auth = AuthProvider();
+
+      Future<({bool success, UserProfile? user, String? error})> offlineLogin({
+        required String identifier,
+        String? password,
+      }) async {
+        return (success: false, user: null, error: 'Offline');
+      }
+
+      final u1 = await auth.resolveNidLogin(nid: '1990123456', loginFn: offlineLogin);
+      // Clear even the NID cache to prove the offline fallback itself is deterministic
+      SharedPreferences.setMockInitialValues({});
+      final u2 = await auth.resolveNidLogin(nid: '1990123456', loginFn: offlineLogin);
+
+      expect(u1.id, u2.id);
+      expect(u1.citizenId, u2.citizenId);
+      expect(u1.citizenId, 'NID-1990123456');
+    });
+  });
 }

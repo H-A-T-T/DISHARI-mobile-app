@@ -40,11 +40,16 @@ class _DocumentLockerTabState extends State<DocumentLockerTab> {
   final List<({String type, String nameBn, String nameEn, bool required})> _docTypes = [
     (type: 'nid_front', nameBn: 'জাতীয় পরিচয়পত্র (সামনের অংশ)', nameEn: 'National ID (Front)', required: true),
     (type: 'nid_back', nameBn: 'জাতীয় পরিচয়পত্র (পেছনের অংশ)', nameEn: 'National ID (Back)', required: true),
-    (type: 'birth_certificate', nameBn: 'ডিজিটাল জন্ম নিবন্ধন সনদ', nameEn: 'Digital Birth Certificate', required: true),
-    (type: 'educational_transcript', nameBn: 'এডমিট কার্ড / শিক্ষাগত সনদ', nameEn: 'Admit Card / Educational Certificate', required: false),
     (type: 'photo', nameBn: 'পাসপোর্ট সাইজ ছবি', nameEn: 'Passport Size Photo', required: true),
+    (type: 'birth_certificate', nameBn: 'ডিজিটাল জন্ম নিবন্ধন সনদ', nameEn: 'Digital Birth Certificate', required: true),
+    (type: 'passport', nameBn: 'ই-পাসপোর্ট / বায়োমেট্রিক পাসপোর্ট', nameEn: 'e-Passport', required: false),
+    (type: 'educational_transcript', nameBn: 'এডমিট কার্ড / শিক্ষাগত সনদ', nameEn: 'Admit Card / Educational Certificate', required: false),
+    (type: 'academic_certificate', nameBn: 'শিক্ষাগত মূল সনদ / ডিপ্লোমা', nameEn: 'Educational Degree / Certificate', required: false),
+    (type: 'driving_license', nameBn: 'ড্রাইভিং লাইসেন্স (BRTA)', nameEn: 'Driving License (BRTA)', required: false),
     (type: 'tin_certificate', nameBn: 'ই-টিআইএন (e-TIN) সনদ', nameEn: 'e-TIN Certificate', required: false),
     (type: 'trade_license', nameBn: 'ই-ট্রেড লাইসেন্স', nameEn: 'e-Trade License', required: false),
+    (type: 'utility_bill', nameBn: 'ইউটিলিটি বিল (বিদ্যুৎ/গ্যাস/পানি)', nameEn: 'Utility Bill', required: false),
+    (type: 'bank_statement', nameBn: 'ব্যাংক স্টেটমেন্ট', nameEn: 'Bank Statement', required: false),
     (type: 'citizenship_certificate', nameBn: 'নাগরিকত্ব / ওয়ারিশান সনদ', nameEn: 'Citizenship / Heir Certificate', required: false),
     (type: 'other', nameBn: 'অন্যান্য প্রত্যয়নপত্র / নথি', nameEn: 'Other Certificates / Files', required: false),
   ];
@@ -246,7 +251,9 @@ class _DocumentLockerTabState extends State<DocumentLockerTab> {
                             onPressed: scanDocumentWithAi,
                             icon: const Icon(Icons.camera_alt_outlined, size: 14),
                             label: Text(
-                              isBn ? 'ক্যামেরা (AI)' : 'Camera (AI)',
+                              selectedType == 'photo'
+                                  ? (isBn ? 'ক্যামেরা' : 'Camera')
+                                  : (isBn ? 'ক্যামেরা (AI)' : 'Camera (AI)'),
                               style: GoogleFonts.notoSansBengali(fontSize: 10, fontWeight: FontWeight.w700),
                             ),
                             style: OutlinedButton.styleFrom(
@@ -261,7 +268,9 @@ class _DocumentLockerTabState extends State<DocumentLockerTab> {
                             onPressed: galleryDocumentWithAi,
                             icon: const Icon(Icons.photo_library_outlined, size: 14),
                             label: Text(
-                              isBn ? 'গ্যালারি (AI)' : 'Gallery (AI)',
+                              selectedType == 'photo'
+                                  ? (isBn ? 'গ্যালারি' : 'Gallery')
+                                  : (isBn ? 'গ্যালারি (AI)' : 'Gallery (AI)'),
                               style: GoogleFonts.notoSansBengali(fontSize: 10, fontWeight: FontWeight.w700),
                             ),
                             style: OutlinedButton.styleFrom(
@@ -287,6 +296,26 @@ class _DocumentLockerTabState extends State<DocumentLockerTab> {
                         ),
                       ],
                     ),
+                    if (selectedType == 'photo') ...[
+                      const SizedBox(height: 10),
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(8),
+                        decoration: BoxDecoration(
+                          color: AppColors.lightGreen50,
+                          border: Border.all(color: AppColors.primaryGreen.withValues(alpha: 0.3)),
+                        ),
+                        child: Text(
+                          isBn
+                              ? 'পাসপোর্ট সাইজ ছবির জন্য ওসিআর (OCR) স্ক্যান হবে না — ছবি নির্বাচন করে সরাসরি ক্যাপশন দিয়ে সংরক্ষণ করতে পারবেন।'
+                              : 'OCR scanning is skipped for passport-size photos — pick a photo to set a caption and save directly.',
+                          style: GoogleFonts.notoSansBengali(
+                            fontSize: 11,
+                            color: AppColors.darkGreen,
+                          ),
+                        ),
+                      ),
+                    ],
 
                     if (selectedFileName != null) ...[
                       const SizedBox(height: 12),
@@ -412,8 +441,39 @@ class _DocumentLockerTabState extends State<DocumentLockerTab> {
     );
   }
 
+  void _showEditCaptionDialog(CitizenDocument doc, bool isBn) {
+    showDialog(
+      context: context,
+      builder: (ctx) => _EditCaptionDialog(
+        doc: doc,
+        isBn: isBn,
+        docTypes: _docTypes,
+        onSave: (newCaption, selectedDocType) async {
+          final dashboard = Provider.of<DashboardProvider>(context, listen: false);
+          await dashboard.updateDocumentCaption(
+            doc.id,
+            newCaption,
+            newDocType: selectedDocType,
+          );
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                backgroundColor: AppColors.primaryGreen,
+                content: Text(
+                  isBn ? 'নথির ক্যাপশন আপডেট হয়েছে' : 'Document caption updated',
+                  style: GoogleFonts.notoSansBengali(),
+                ),
+              ),
+            );
+          }
+        },
+      ),
+    );
+  }
+
   void _showDocumentDetails(CitizenDocument doc, bool isBn) {
     final meta = doc.extractedMeta;
+    final displayTitle = doc.getDisplayTitle(isBn);
     final typeTitle = CitizenDocument.getDocTypeName(doc.docType, isBn);
 
     showModalBottomSheet(
@@ -434,15 +494,29 @@ class _DocumentLockerTabState extends State<DocumentLockerTab> {
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Row(
-                    children: [
-                      const Icon(Icons.verified, color: AppColors.primaryGreen, size: 20),
-                      const SizedBox(width: 8),
-                      Text(
-                        typeTitle,
-                        style: GoogleFonts.notoSansBengali(fontSize: 16, fontWeight: FontWeight.w800),
-                      ),
-                    ],
+                  Expanded(
+                    child: Row(
+                      children: [
+                        const Icon(Icons.verified, color: AppColors.primaryGreen, size: 20),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            displayTitle,
+                            style: GoogleFonts.notoSansBengali(fontSize: 16, fontWeight: FontWeight.w800),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.edit_outlined, size: 20, color: AppColors.primaryGreen),
+                    tooltip: isBn ? 'ক্যাপশন এডিট করুন' : 'Edit Caption',
+                    onPressed: () {
+                      Navigator.pop(ctx);
+                      _showEditCaptionDialog(doc, isBn);
+                    },
                   ),
                   IconButton(
                     icon: const Icon(Icons.close, size: 20),
@@ -450,6 +524,13 @@ class _DocumentLockerTabState extends State<DocumentLockerTab> {
                   ),
                 ],
               ),
+              if (displayTitle != typeTitle) ...[
+                const SizedBox(height: 2),
+                Text(
+                  '${isBn ? 'ধরন:' : 'Category:'} $typeTitle',
+                  style: GoogleFonts.notoSansBengali(fontSize: 11, color: AppColors.textMuted),
+                ),
+              ],
               const Divider(height: 16),
 
               Text(
@@ -459,7 +540,9 @@ class _DocumentLockerTabState extends State<DocumentLockerTab> {
               const SizedBox(height: 12),
 
               Text(
-                isBn ? 'উদ্ধারকৃত ওসিআর মেটাডাটা:' : 'Extracted OCR Metadata:',
+                doc.docType == 'photo'
+                    ? (isBn ? 'ছবির বিবরণ ও মেটাডাটা:' : 'Photo Details & Metadata:')
+                    : (isBn ? 'উদ্ধারকৃত ওসিআর মেটাডাটা:' : 'Extracted OCR Metadata:'),
                 style: GoogleFonts.notoSansBengali(fontSize: 12, fontWeight: FontWeight.w700, color: AppColors.primaryGreen),
               ),
               const SizedBox(height: 6),
@@ -526,6 +609,27 @@ class _DocumentLockerTabState extends State<DocumentLockerTab> {
                 child: OutlinedButton.icon(
                   onPressed: () {
                     Navigator.pop(ctx);
+                    _showEditCaptionDialog(doc, isBn);
+                  },
+                  icon: const Icon(Icons.edit_outlined, size: 16),
+                  label: Text(
+                    isBn ? 'ক্যাপশন ও ধরন এডিট করুন' : 'Edit Caption & Type',
+                    style: GoogleFonts.notoSansBengali(fontSize: 12, fontWeight: FontWeight.w700),
+                  ),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: AppColors.textPrimary,
+                    side: const BorderSide(color: AppColors.border),
+                    shape: const RoundedRectangleBorder(),
+                    padding: const EdgeInsets.symmetric(vertical: 11),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 8),
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  onPressed: () {
+                    Navigator.pop(ctx);
                     _showShareDocumentDialog(doc, isBn);
                   },
                   icon: const Icon(Icons.share, size: 16),
@@ -570,11 +674,13 @@ class _DocumentLockerTabState extends State<DocumentLockerTab> {
   }
 
   void _showShareDocumentDialog(CitizenDocument doc, bool isBn) {
+    final displayTitle = doc.getDisplayTitle(isBn);
     final typeTitle = CitizenDocument.getDocTypeName(doc.docType, isBn);
     final meta = doc.extractedMeta;
 
     final buffer = StringBuffer();
     buffer.writeln('🏛️ দিশারী নাগরিক লকার — যাচাইকৃত নথি ডকেট');
+    buffer.writeln('• ক্যাপশন: $displayTitle');
     buffer.writeln('• নথির ধরন: $typeTitle');
     buffer.writeln('• ফাইলের নাম: ${doc.fileName}');
     buffer.writeln('• এনক্রিপশন স্ট্যাটাস: AES-256 বিট দ্বারা লকারে সুরক্ষিত');
@@ -1230,9 +1336,10 @@ class _DocumentLockerTabState extends State<DocumentLockerTab> {
     final filteredDocs = folderDocs.where((d) {
       if (_searchQuery.trim().isEmpty) return true;
       final q = _searchQuery.toLowerCase().trim();
+      final displayTitle = d.getDisplayTitle(isBn).toLowerCase();
       final title = CitizenDocument.getDocTypeName(d.docType, isBn).toLowerCase();
       final fileName = d.fileName.toLowerCase();
-      return title.contains(q) || fileName.contains(q);
+      return displayTitle.contains(q) || title.contains(q) || fileName.contains(q);
     }).toList();
 
     return RefreshIndicator(
@@ -1537,7 +1644,11 @@ class _DocumentLockerTabState extends State<DocumentLockerTab> {
                 itemBuilder: (context, index) {
                   final doc = filteredDocs[index];
                   final isSelected = _selectedIds.contains(doc.id);
+                  final displayTitle = doc.getDisplayTitle(isBn);
                   final typeTitle = CitizenDocument.getDocTypeName(doc.docType, isBn);
+                  final subtitle = displayTitle != typeTitle
+                      ? '$typeTitle • ${doc.fileName}'
+                      : doc.fileName;
 
                   return InkWell(
                     onTap: () {
@@ -1621,7 +1732,7 @@ class _DocumentLockerTabState extends State<DocumentLockerTab> {
                                   children: [
                                     Expanded(
                                       child: Text(
-                                        typeTitle,
+                                        displayTitle,
                                         style: GoogleFonts.notoSansBengali(
                                           fontSize: 13,
                                           fontWeight: FontWeight.w700,
@@ -1648,7 +1759,7 @@ class _DocumentLockerTabState extends State<DocumentLockerTab> {
                                 ),
                                 const SizedBox(height: 2),
                                 Text(
-                                  doc.fileName,
+                                  subtitle,
                                   style: GoogleFonts.plusJakartaSans(
                                     fontSize: 11,
                                     color: AppColors.textSecondary,
@@ -1661,6 +1772,15 @@ class _DocumentLockerTabState extends State<DocumentLockerTab> {
                           ),
                           if (!_isMultiSelectMode) ...[
                             IconButton(
+                              constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                              padding: EdgeInsets.zero,
+                              icon: const Icon(Icons.edit_outlined, size: 18, color: AppColors.textSecondary),
+                              tooltip: isBn ? 'ক্যাপশন এডিট করুন' : 'Edit Caption',
+                              onPressed: () => _showEditCaptionDialog(doc, isBn),
+                            ),
+                            IconButton(
+                              constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                              padding: EdgeInsets.zero,
                               icon: const Icon(Icons.fullscreen, size: 20, color: AppColors.primaryGreen),
                               tooltip: isBn ? 'পূর্ণ পর্দায় দেখুন' : 'View Fullscreen',
                               onPressed: () {
@@ -1673,6 +1793,8 @@ class _DocumentLockerTabState extends State<DocumentLockerTab> {
                               },
                             ),
                             IconButton(
+                              constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                              padding: EdgeInsets.zero,
                               icon: const Icon(Icons.share_outlined, size: 18, color: AppColors.primaryGreen),
                               tooltip: isBn ? 'নথি শেয়ার করুন' : 'Share Document',
                               onPressed: () => _showShareDocumentDialog(doc, isBn),
@@ -1690,6 +1812,178 @@ class _DocumentLockerTabState extends State<DocumentLockerTab> {
           ],
         ),
       ),
+    );
+  }
+}
+
+class _EditCaptionDialog extends StatefulWidget {
+  final CitizenDocument doc;
+  final bool isBn;
+  final List<({String type, String nameBn, String nameEn, bool required})> docTypes;
+  final Future<void> Function(String newCaption, String selectedDocType) onSave;
+
+  const _EditCaptionDialog({
+    required this.doc,
+    required this.isBn,
+    required this.docTypes,
+    required this.onSave,
+  });
+
+  @override
+  State<_EditCaptionDialog> createState() => _EditCaptionDialogState();
+}
+
+class _EditCaptionDialogState extends State<_EditCaptionDialog> {
+  late final TextEditingController _captionController;
+  late String _selectedDocType;
+
+  @override
+  void initState() {
+    super.initState();
+    _captionController = TextEditingController(
+      text: widget.doc.getDisplayTitle(widget.isBn),
+    );
+    final knownTypes = widget.docTypes.map((d) => d.type).toSet();
+    _selectedDocType =
+        knownTypes.contains(widget.doc.docType) ? widget.doc.docType : 'other';
+  }
+
+  @override
+  void dispose() {
+    _captionController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isBn = widget.isBn;
+    return AlertDialog(
+      backgroundColor: AppColors.bgSurface,
+      shape: const RoundedRectangleBorder(),
+      title: Text(
+        isBn ? 'নথির ক্যাপশন ও ধরন এডিট করুন' : 'Edit Document Caption & Type',
+        style: GoogleFonts.notoSansBengali(
+          fontSize: 15,
+          fontWeight: FontWeight.w700,
+          color: AppColors.textPrimary,
+        ),
+      ),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              isBn ? 'ক্যাপশন / শিরোনাম:' : 'Caption / Title:',
+              style: GoogleFonts.notoSansBengali(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: AppColors.textSecondary,
+              ),
+            ),
+            const SizedBox(height: 6),
+            TextField(
+              controller: _captionController,
+              autofocus: true,
+              style: GoogleFonts.notoSansBengali(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: AppColors.textPrimary,
+              ),
+              decoration: InputDecoration(
+                hintText: isBn ? 'নথির ক্যাপশন লিখুন...' : 'Enter document caption...',
+                hintStyle: GoogleFonts.notoSansBengali(
+                  fontSize: 12,
+                  color: AppColors.textMuted,
+                ),
+                isDense: true,
+                filled: true,
+                fillColor: AppColors.bgMuted,
+                border: const OutlineInputBorder(
+                  borderRadius: BorderRadius.zero,
+                  borderSide: BorderSide(color: AppColors.border),
+                ),
+              ),
+            ),
+            const SizedBox(height: 14),
+            Text(
+              isBn ? 'নথির ধরন / ক্যাটাগরি:' : 'Document Category:',
+              style: GoogleFonts.notoSansBengali(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: AppColors.textSecondary,
+              ),
+            ),
+            const SizedBox(height: 6),
+            DropdownButtonFormField<String>(
+              initialValue: _selectedDocType,
+              isExpanded: true,
+              decoration: const InputDecoration(
+                isDense: true,
+                filled: true,
+                fillColor: AppColors.bgMuted,
+                contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.zero,
+                  borderSide: BorderSide(color: AppColors.border),
+                ),
+              ),
+              items: widget.docTypes.map((dt) {
+                return DropdownMenuItem(
+                  value: dt.type,
+                  child: Text(
+                    isBn ? dt.nameBn : dt.nameEn,
+                    style: GoogleFonts.notoSansBengali(fontSize: 12),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                );
+              }).toList(),
+              onChanged: (val) {
+                if (val != null) {
+                  final prevDefaultBn =
+                      CitizenDocument.getDocTypeName(_selectedDocType, true);
+                  final prevDefaultEn =
+                      CitizenDocument.getDocTypeName(_selectedDocType, false);
+                  final currentText = _captionController.text.trim();
+                  if (currentText.isEmpty ||
+                      currentText == prevDefaultBn ||
+                      currentText == prevDefaultEn) {
+                    _captionController.text =
+                        CitizenDocument.getDocTypeName(val, isBn);
+                  }
+                  setState(() => _selectedDocType = val);
+                }
+              },
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text(
+            isBn ? 'বাতিল' : 'Cancel',
+            style: GoogleFonts.notoSansBengali(color: AppColors.textSecondary),
+          ),
+        ),
+        ElevatedButton(
+          onPressed: () async {
+            final newCaption = _captionController.text.trim();
+            final selectedType = _selectedDocType;
+            Navigator.pop(context);
+            await widget.onSave(newCaption, selectedType);
+          },
+          style: ElevatedButton.styleFrom(
+            backgroundColor: AppColors.primaryGreen,
+            foregroundColor: Colors.white,
+            shape: const RoundedRectangleBorder(),
+          ),
+          child: Text(
+            isBn ? 'সংরক্ষণ করুন' : 'Save',
+            style: GoogleFonts.notoSansBengali(fontWeight: FontWeight.w700),
+          ),
+        ),
+      ],
     );
   }
 }

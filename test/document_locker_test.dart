@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
@@ -7,6 +8,8 @@ import 'package:mobileapp/models/document.dart';
 import 'package:mobileapp/providers/auth_provider.dart';
 import 'package:mobileapp/providers/dashboard_provider.dart';
 import 'package:mobileapp/providers/language_provider.dart';
+import 'package:mobileapp/screens/image_verification_screen.dart';
+import 'package:mobileapp/services/n8n_service.dart';
 import 'package:mobileapp/utils/document_cache.dart';
 import 'package:mobileapp/widgets/dashboard/document_locker_tab.dart';
 import 'package:mobileapp/widgets/dashboard/document_viewer_screen.dart';
@@ -283,6 +286,159 @@ void main() {
       // Verify RotatedBox updated quarterTurns to 1
       final rotatedBox = tester.widget<RotatedBox>(find.byType(RotatedBox));
       expect(rotatedBox.quarterTurns, 1);
+    });
+  });
+
+  group('Photo OCR Skip & Editable Document Caption Tests', () {
+    test('CitizenDocument.getDisplayTitle prefers custom caption over default docType name', () {
+      final docDefault = CitizenDocument(
+        id: 401,
+        userId: 1,
+        docType: 'nid_front',
+        fileName: 'nid.jpg',
+        fileSize: 500,
+        mimeType: 'image/jpeg',
+        verified: true,
+        uploadedAt: '2026-12-01T10:00:00Z',
+      );
+      expect(docDefault.getDisplayTitle(true), 'জাতীয় পরিচয়পত্র (সামনের অংশ)');
+      expect(docDefault.getDisplayTitle(false), 'National ID (Front)');
+
+      final docWithCaption = docDefault.copyWith(
+        docType: 'photo',
+        extractedMeta: {'caption': 'আমার স্টুডিও পাসপোর্ট ছবি'},
+      );
+      expect(docWithCaption.getDisplayTitle(true), 'আমার স্টুডিও পাসপোর্ট ছবি');
+      expect(docWithCaption.getDisplayTitle(false), 'আমার স্টুডিও পাসপোর্ট ছবি');
+    });
+
+    test('N8nService.extractImageInfo skips OCR immediately when docType is photo', () async {
+      final tempFile = File('${Directory.systemTemp.path}/test_passport_photo.jpg');
+      await tempFile.writeAsBytes([0xFF, 0xD8, 0xFF, 0xD9]);
+
+      try {
+        final result = await N8nService.extractImageInfo(
+          imageFile: tempFile,
+          docType: 'photo',
+        );
+        expect(result['success'], isTrue);
+        expect(result['skippedOcr'], isTrue);
+        expect(result['source'], 'direct_photo');
+        expect((result['data'] as Map)['doc_type'], 'photo');
+      } finally {
+        if (await tempFile.exists()) {
+          await tempFile.delete();
+        }
+      }
+    });
+
+    testWidgets('ImageVerificationScreen skips OCR in photo mode and allows editing caption', (tester) async {
+      final tempFile = File('${Directory.systemTemp.path}/passport_photo_ui.png');
+      final pngBytes = base64Decode(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+      );
+      tempFile.writeAsBytesSync(pngBytes);
+
+      addTearDown(() {
+        if (tempFile.existsSync()) {
+          tempFile.deleteSync();
+        }
+      });
+
+      final dashboard = DashboardProvider();
+      final auth = AuthProvider();
+      await auth.loginAsDemoCitizen();
+
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            ChangeNotifierProvider<LanguageProvider>(create: (_) => LanguageProvider()),
+            ChangeNotifierProvider<AuthProvider>.value(value: auth),
+            ChangeNotifierProvider<DashboardProvider>.value(value: dashboard),
+          ],
+          child: MaterialApp(
+            home: ImageVerificationScreen(
+              initialImageFile: tempFile,
+              initialDocType: 'photo',
+            ),
+          ),
+        ),
+      );
+
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+
+      // Photo mode UI without OCR spinner or NID Front default
+      expect(find.text('ছবি সংরক্ষণ ও ক্যাপশন'), findsOneWidget);
+      expect(find.text('ছবির ক্যাপশন / শিরোনাম'), findsOneWidget);
+      expect(find.text('পাসপোর্ট সাইজ ছবি (Photo)'), findsOneWidget);
+      expect(find.text('জাতীয় পরিচয়পত্র (সামনের অংশ)'), findsNothing);
+      expect(find.text('ছবি লকারে সংরক্ষণ করুন'), findsOneWidget);
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+
+      // Edit caption field
+      final captionField = find.widgetWithText(TextFormField, 'পাসপোর্ট সাইজ ছবি');
+      expect(captionField, findsOneWidget);
+      await tester.enterText(captionField, 'ভিসার জন্য নতুন ছবি');
+      await tester.pump();
+
+      expect(find.text('ভিসার জন্য নতুন ছবি'), findsOneWidget);
+    });
+
+    testWidgets('DocumentLockerTab allows editing caption and category of an existing document', (tester) async {
+      final auth = AuthProvider();
+      await auth.loginAsDemoCitizen();
+
+      final doc = CitizenDocument(
+        id: 501,
+        userId: 1,
+        docType: 'nid_front',
+        fileName: 'uploaded_img_01.jpg',
+        fileSize: 1024,
+        mimeType: 'image/jpeg',
+        verified: true,
+        uploadedAt: '2026-12-01T10:00:00Z',
+      );
+
+      final dashboard = DashboardProvider();
+      dashboard.setDocumentsForTesting([doc]);
+
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            ChangeNotifierProvider<LanguageProvider>(create: (_) => LanguageProvider()),
+            ChangeNotifierProvider<AuthProvider>.value(value: auth),
+            ChangeNotifierProvider<DashboardProvider>.value(value: dashboard),
+          ],
+          child: const MaterialApp(
+            home: Scaffold(body: DocumentLockerTab()),
+          ),
+        ),
+      );
+
+      await tester.pumpAndSettle();
+
+      expect(find.text('জাতীয় পরিচয়পত্র (সামনের অংশ)'), findsOneWidget);
+
+      // Tap edit caption button on the card
+      final editBtn = find.byTooltip('ক্যাপশন এডিট করুন');
+      expect(editBtn, findsOneWidget);
+      await tester.tap(editBtn);
+      await tester.pumpAndSettle();
+
+      // Edit dialog opens
+      expect(find.text('নথির ক্যাপশন ও ধরন এডিট করুন'), findsOneWidget);
+      final captionInput = find.byType(TextField).last;
+      await tester.enterText(captionInput, 'আমার পাসপোর্ট সাইজ ছবি ২০২৬');
+      await tester.pumpAndSettle();
+
+      // Save updated caption
+      await tester.tap(find.widgetWithText(ElevatedButton, 'সংরক্ষণ করুন'));
+      await tester.pumpAndSettle();
+
+      // Updated caption appears in the locker list immediately
+      expect(find.text('আমার পাসপোর্ট সাইজ ছবি ২০২৬'), findsOneWidget);
+      expect(dashboard.documents.first.getDisplayTitle(true), 'আমার পাসপোর্ট সাইজ ছবি ২০২৬');
     });
   });
 }

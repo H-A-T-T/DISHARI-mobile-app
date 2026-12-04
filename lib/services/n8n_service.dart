@@ -301,6 +301,18 @@ class N8nService {
     String? customWebhookUrl,
     String? docType,
   }) async {
+    // Photos (e.g. passport-size portraits) should never be sent through OCR.
+    if (docType?.trim().toLowerCase() == 'photo') {
+      return {
+        'success': true,
+        'skippedOcr': true,
+        'data': <String, dynamic>{
+          'doc_type': 'photo',
+        },
+        'source': 'direct_photo',
+      };
+    }
+
     final fileName = imageFile.path.split(Platform.pathSeparator).last;
     final bytes = await imageFile.readAsBytes();
     final base64Image = base64Encode(bytes);
